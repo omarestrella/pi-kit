@@ -1,0 +1,29 @@
+{
+  "name": "pi-kit",
+  "private": true,
+  "description": "The Pi agent, bundled to run in JavaScriptCore behind a Swift API.",
+  "license": "Apache-2.0",
+  "repository": "github:omarestrella/pi-kit",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepare": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p Tests/Node",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.11.0",
+    "@earendil-works/pi-ai": "1.11.0",
+    "@earendil-works/pi-durable": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.0",
+    "typescript": "7.0.2",
+    "vitest": "^4.1.12"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
