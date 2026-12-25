@@ -129,12 +129,17 @@ public final class PiAgent {
     public var readOnlyFolder: ReadOnlyFolder?
     /// Names of files and folders the agent never sees, such as `.git`.
     public var hiddenNames: Set<String>
+    /// Whether opening the agent picks up unfinished work. Without it, nothing
+    /// runs until ``PiAgent/resume()`` and conversations can still be read. A
+    /// prompt, a signal, a new task, a stop or `waitForIdle` resumes it too.
+    public var resumesWork: Bool
 
     public init(
       folder: URL, storage: URL, instructions: String, providers: [ModelProvider] = ModelProvider.builtIn,
       tools: [any AgentTool] = [], extensions: [AgentExtension] = [], settings: AgentSettings = AgentSettings(),
       hasFileTools: Bool = true,
-      readOnlyFolder: ReadOnlyFolder? = nil, hiddenNames: Set<String> = []
+      readOnlyFolder: ReadOnlyFolder? = nil, hiddenNames: Set<String> = [],
+      resumesWork: Bool = true
     ) {
       self.folder = folder
       self.storage = storage
@@ -146,6 +151,7 @@ public final class PiAgent {
       self.hasFileTools = hasFileTools
       self.readOnlyFolder = readOnlyFolder
       self.hiddenNames = hiddenNames
+      self.resumesWork = resumesWork
     }
   }
 
@@ -191,8 +197,8 @@ public final class PiAgent {
 
   let runtime: AgentRuntime
 
-  /// Opens the agent's database and resumes interrupted work. `scripted`
-  /// replaces every provider with the model `scripted/model`, for tests.
+  /// Opens the agent's database and resumes interrupted work, unless
+  /// ``Configuration/resumesWork`` is off. `scripted` replaces every provider with the model `scripted/model`, for tests.
   public init(
     _ configuration: Configuration, credentials: AgentCredentials, events: Events,
     scripted: [ScriptedTurn]? = nil
@@ -210,6 +216,7 @@ public final class PiAgent {
       "extensions": try configuration.extensions.map { try $0.definition(runtime.functions) },
       "settings": try Self.json(configuration.settings),
       "hiddenNames": configuration.hiddenNames.sorted(),
+      "resumesWork": configuration.resumesWork,
     ]
     options["readOnlyFolder"] = configuration.readOnlyFolder.map { ["path": $0.path, "files": $0.files] }
     options["scripted"] = try scripted.map { try Self.json($0) }
@@ -271,7 +278,12 @@ public final class PiAgent {
     Set(try await send("conversations") as? [String] ?? [])
   }
 
-  /// Waits until no prompt or task is running.
+  /// Picks up unfinished work, for an agent opened without doing so.
+  public func resume() async throws {
+    try await send("resume")
+  }
+
+  /// Waits until no prompt or task is running. This resumes unfinished work.
   public func waitForIdle() async throws {
     try await send("waitForIdle")
   }

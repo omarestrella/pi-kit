@@ -34,6 +34,7 @@ export type Command =
   | { type: "install"; extension: SwiftExtension }
   | { type: "uninstall"; name: string }
   | { type: "settings"; settings: SwiftSettings }
+  | { type: "resume" }
   | { type: "waitForIdle" }
   | { type: "close" };
 
@@ -48,6 +49,7 @@ type OpenOptions = {
   settings: SwiftSettings;
   readOnlyFolder?: ReadOnlyFolder;
   hiddenNames: string[];
+  resumesWork: boolean;
   /**
    * For tests: replaces every provider with one model, `scripted/model`, that
    * answers with the given turns in order.
@@ -180,6 +182,8 @@ globalThis.piKit = {
           return agent.uninstall(command.name);
         case "settings":
           return agent.changeSettings(command.settings);
+        case "resume":
+          return agent.resume();
         case "waitForIdle":
           return agent.waitForIdle();
         case "close": {

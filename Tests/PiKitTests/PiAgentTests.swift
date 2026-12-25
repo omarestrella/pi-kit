@@ -50,7 +50,7 @@ private struct WaitForever: AgentTool {
   let label = "Wait"
   let description = "Waits."
   let parameters = JSONSchema.object()
-  let rerunsAfterRestart = false
+  var rerunsAfterRestart = false
   let started: AsyncStream<Void>.Continuation
   let cancelled: AsyncStream<Void>.Continuation
 
@@ -215,6 +215,47 @@ struct PiAgentTests {
       #expect(rows.count == 2)
       if case .user(let row) = rows.first { #expect(row.text == "Hi") } else { Issue.record("no prompt") }
       if case .assistant(let row) = rows.last { #expect(row.text == "Hello there.") } else { Issue.record("no reply") }
+      await second.close()
+    }
+  }
+
+  @Test("unfinished work waits for resume when the app asks", .timeLimit(.minutes(1)))
+  func opensWithoutResuming() async throws {
+    try await withFolders { folder, storage in
+      let (starts, started) = AsyncStream.makeStream(of: Void.self)
+      let (_, cancelled) = AsyncStream.makeStream(of: Void.self)
+      let tool = WaitForever(rerunsAfterRestart: true, started: started, cancelled: cancelled)
+      var runs = starts.makeAsyncIterator()
+      var updates: [TranscriptUpdate] = []
+
+      func open(resumesWork: Bool) async throws -> PiAgent {
+        try await PiAgent(
+          .init(folder: folder, storage: storage, instructions: "Test.", tools: [tool], resumesWork: resumesWork),
+          credentials: Credentials(), events: .init(transcript: { updates.append($0) }),
+          scripted: [.tool("wait_forever")]
+        )
+      }
+
+      // Pi reruns the tool of an agent that went away without closing.
+      let first = try await open(resumesWork: true)
+      _ = try await first.submit(prompt("request-1", "Wait"))
+      await runs.next()
+      first.runtime.close()
+
+      let second = try await open(resumesWork: false)
+      try await second.watch(conversationID: "conversation-1")
+      #expect(!updates.isEmpty)
+      var ranAgain = false
+      let rerun = Task { @MainActor in
+        await runs.next()
+        ranAgain = true
+      }
+      try await Task.sleep(for: .milliseconds(500))
+      #expect(!ranAgain)
+
+      try await second.resume()
+      await rerun.value
+      #expect(ranAgain)
       await second.close()
     }
   }

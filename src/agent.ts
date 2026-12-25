@@ -47,6 +47,8 @@ export type AgentOptions = {
   settings?: SwiftSettings;
   readOnlyFolder?: ReadOnlyFolder;
   hiddenNames?: readonly string[];
+  /** Whether opening picks up unfinished work, which is the default. Otherwise `resume` does. */
+  resumesWork?: boolean;
   /** Receives every change to a watched conversation's transcript. */
   transcript(update: TranscriptUpdate): void;
   /** Receives the relative paths each agent edit touched. */
@@ -173,7 +175,9 @@ export class Agent {
     );
 
     // Picks up work the app was in the middle of when it last closed.
-    harness.resume();
+    if (options.resumesWork !== false) {
+      harness.resume();
+    }
 
     return new Agent(
       harness,
@@ -235,6 +239,10 @@ export class Agent {
 
   unwatch(conversationId: string) {
     return this.feeds.release(conversationId);
+  }
+
+  resume() {
+    this.harness.resume();
   }
 
   waitForIdle() {

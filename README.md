@@ -52,7 +52,7 @@ _ = try await agent.submit(AgentPrompt(
 
 - **Folder.** The agent reads and edits the files in `folder`, and nothing outside it. `hiddenNames` keeps files from it, and `readOnlyFolder` gives it files that are not on disk, such as skills.
 - **Tools.** PiKit checks each call against `parameters` before your code runs. Stopping the agent cancels the tool's task. The tools for the files in `folder` are built in; `hasFileTools: false` leaves them out.
-- **Storage.** Conversations live in an SQLite database in `storage`. Unfinished work resumes when the app opens it again.
+- **Storage.** Conversations live in an SQLite database in `storage`. Unfinished work resumes when the app opens it again. With `resumesWork: false` it waits for `resume()`, or for a call that gives the agent something to do, such as a prompt. Conversations can still be read.
 - **Models.** `providers` says where models come from, `AgentCredentials` supplies their API keys or sign-ins, and `PiAgent.models(providers:credentials:)` lists what they can use. See [Model providers](#model-providers).
 - **Tests.** Pass `scripted:` to replace the model with fixed turns.
 
