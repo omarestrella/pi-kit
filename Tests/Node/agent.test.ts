@@ -357,8 +357,8 @@ describe("Agent", () => {
 
   it("stops resending a request the app keeps dying during", async () => {
     const path = databasePath();
-    // Each request the app dies during counts as a try.
-    const settings = { retry: { maxRetries: 2 } };
+    // Each request the app dies during counts as a try. The default wait before the next is seconds long.
+    const settings = { retry: { maxRetries: 2, baseDelayMs: 1 } };
     let requests = 0;
 
     for (let launch = 0; launch < 3; launch++) {
