@@ -247,6 +247,15 @@ struct PlatformTests {
     #expect(message.hasPrefix("\"Network error: "))
   }
 
+  @Test("only failures that can pass are worded as network errors", arguments: [
+    (URLError.Code.networkConnectionLost, true), (.notConnectedToInternet, true), (.timedOut, true),
+    (.serverCertificateUntrusted, false), (.appTransportSecurityRequiresSecureConnection, false),
+    (.badServerResponse, false),
+  ])
+  func failureWords(code: URLError.Code, isTemporary: Bool) {
+    #expect(HTTPClient.message(for: URLError(code)).hasPrefix("Network error: ") == isTemporary)
+  }
+
   @Test("closing ends calls that are waiting")
   func closing() async throws {
     let waiting = Task { try await run("await new Promise(() => {})") }

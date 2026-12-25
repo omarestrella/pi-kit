@@ -181,11 +181,26 @@ extension HTTPClient: URLSessionDataDelegate {
   nonisolated func urlSession(
     _: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
   ) {
-    // Pi decides from the words whether to try again, and does not know Apple's,
-    // such as "The network connection was lost."
-    MainActor.assumeIsolated {
-      finish(task.id, failure: error.map { "Network error: \($0.localizedDescription)" })
+    MainActor.assumeIsolated { finish(task.id, failure: error.map(Self.message(for:))) }
+  }
+}
+
+extension HTTPClient {
+  /// Failures that can pass on their own, such as a connection cut off when the
+  /// app is left. Others, such as a bad certificate, fail the same way again.
+  private static let temporaryFailures: Set<URLError.Code> = [
+    .networkConnectionLost, .notConnectedToInternet, .timedOut, .cannotFindHost, .cannotConnectToHost,
+    .dnsLookupFailed, .secureConnectionFailed, .dataNotAllowed, .callIsActive, .internationalRoamingOff,
+  ]
+
+  /// Pi tries again only after an error whose words it knows. It knows "Network
+  /// error", and not "The network connection was lost.", which is what Apple says.
+  static func message(for error: any Error) -> String {
+    guard let code = (error as? URLError)?.code, temporaryFailures.contains(code) else {
+      return error.localizedDescription
     }
+
+    return "Network error: \(error.localizedDescription)"
   }
 }
 
