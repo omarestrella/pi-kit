@@ -198,7 +198,19 @@ export function transcriptRows(
     });
   };
 
-  for (const entry of [...source.entries].sort((a, b) => a.id - b.id)) {
+  const entries = [...source.entries].sort((a, b) => a.id - b.id);
+  const answers = entries.flatMap((entry) => (entry.model ?? []) as Json[]);
+
+  if (live.generation?.message) {
+    answers.push(live.generation.message);
+  }
+
+  /** A failed answer that Pi asked for again. The new one replaces it, for the model too. */
+  const isReplaced = (message: Json) =>
+    ["error", "aborted"].includes(message.stopReason) &&
+    answers[answers.indexOf(message) + 1]?.role === "assistant";
+
+  for (const entry of entries) {
     if (entry.kind === promptEntryKind) {
       const input = entry.data as PromptEntry;
 
@@ -226,7 +238,7 @@ export function transcriptRows(
     }
 
     for (const [position, message] of (entry.model ?? []).entries()) {
-      if (message?.role === "assistant") {
+      if (message?.role === "assistant" && !isReplaced(message)) {
         assistant(message, `entry:${entry.id}:${position}`, false);
       } else if (message?.role === "toolResult") {
         toolResult(message, entry.data?.diagnostics ?? []);

@@ -15,8 +15,9 @@ private final class NoCredentials: AgentCredentials {
 /// Give small answers a content type: without one, `URLSession` waits for more
 /// bytes to guess it from.
 final class TestServer: Sendable {
-  /// `hold` goes on when its stream has something.
-  enum Step { case send(String), hold(AsyncStream<Void>) }
+  /// `hold` goes on when its stream has something, and `hangUp` closes the
+  /// connection there.
+  enum Step { case send(String), hold(AsyncStream<Void>), hangUp }
 
   private let listener: NWListener
   let closed: AsyncStream<Void>
@@ -37,6 +38,9 @@ final class TestServer: Sendable {
               connection.send(content: Data(text.utf8), completion: .contentProcessed { _ in })
             case .hold(let stream):
               for await _ in stream { break }
+            case .hangUp:
+              connection.send(content: nil, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+              return
             }
           }
           // Hanging up first could lose what was just sent.
@@ -232,6 +236,15 @@ struct PlatformTests {
     #expect(try await run("""
     return fetch("http://127.0.0.1:1/").catch((error) => error instanceof TypeError && error.message.length > 0);
     """) == "true")
+  }
+
+  @Test("calls a dropped connection a network error, which Pi tries again")
+  func droppedConnection() async throws {
+    let server = try await TestServer { _ in
+      [.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\n\r\npart"), .hangUp]
+    }
+    let message = try await run("return (await fetch('\(server.url)')).text().catch((error) => error.message)")
+    #expect(message.hasPrefix("\"Network error: "))
   }
 
   @Test("closing ends calls that are waiting")

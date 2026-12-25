@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PiKit
 
@@ -328,6 +329,57 @@ struct PiAgentTests {
     }
     let request = await asked.first { _ in true }
     #expect(request?.hasPrefix("POST /v1/chat/completions") == true)
+  }
+
+  @Test("an answer whose connection drops is asked for again", .timeLimit(.minutes(1)))
+  func droppedConnection() async throws {
+    let requests = OSAllocatedUnfairLock(initialState: 0)
+    let server = try await TestServer { _ in
+      let isFirst = requests.withLock { count in
+        count += 1
+        return count == 1
+      }
+      let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+      func chunk(_ choice: String) -> String {
+        #"data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"small","choices":[\#(choice)]}"# + "\n\n"
+      }
+      if isFirst {
+        let part = chunk(#"{"index":0,"delta":{"role":"assistant","content":"Hello fr"},"finish_reason":null}"#)
+        return [.send(head + "Content-Length: 100000\r\n\r\n" + part), .hangUp]
+      }
+      let answer = chunk(#"{"index":0,"delta":{"role":"assistant","content":"Hello again"},"finish_reason":null}"#)
+        + chunk(#"{"index":0,"delta":{},"finish_reason":"stop"}"#) + "data: [DONE]\n\n"
+      return [.send(head + "Connection: close\r\n\r\n" + answer)]
+    }
+    let local = ModelProvider(
+      id: "local", name: "Local", baseURL: URL(string: "\(server.url)/v1")!, api: .openAICompletions,
+      needsCredential: false
+    ) { [.init(id: "small", name: "Small", contextWindow: 32_000, maxOutputTokens: 4000)] }
+
+    try await withFolders { folder, storage in
+      var updates: [TranscriptUpdate] = []
+      let agent = try await PiAgent(
+        .init(
+          folder: folder, storage: storage, instructions: "Be brief.", providers: [local],
+          settings: .init(retry: .init(maxRetries: 1, baseDelay: .milliseconds(5)))
+        ),
+        credentials: Credentials([:]), events: .init(transcript: { updates.append($0) })
+      )
+      var prompt = prompt("request-1", "Hi")
+      prompt.provider = "local"
+      prompt.modelID = "small"
+      let submission = try await agent.submit(prompt)
+      #expect(try await agent.answer(toSubmission: submission).text == "Hello again")
+
+      // The transcript shows the whole answer, not the part before it too.
+      try await agent.watch(conversationID: "conversation-1")
+      let answers = updates.last?.rows.compactMap { row in
+        if case .assistant(let answer) = row { answer.text } else { nil }
+      }
+      #expect(answers == ["Hello again"])
+      await agent.close()
+    }
+    #expect(requests.withLock { $0 } == 2)
   }
 }
 

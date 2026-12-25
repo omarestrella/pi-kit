@@ -181,7 +181,11 @@ extension HTTPClient: URLSessionDataDelegate {
   nonisolated func urlSession(
     _: URLSession, task: URLSessionTask, didCompleteWithError error: Error?
   ) {
-    MainActor.assumeIsolated { finish(task.id, failure: error?.localizedDescription) }
+    // Pi decides from the words whether to try again, and does not know Apple's,
+    // such as "The network connection was lost."
+    MainActor.assumeIsolated {
+      finish(task.id, failure: error.map { "Network error: \($0.localizedDescription)" })
+    }
   }
 }
 

@@ -197,6 +197,37 @@ test("a failed request names its provider, and says when it has to be connected 
   });
 });
 
+test("the answer of a new try replaces the part of the one that failed", () => {
+  const answer = (id: number, text: string, stopReason: string) => ({
+    id,
+    kind: "pi.assistant",
+    model: [{ role: "assistant", content: [{ type: "text", text }], stopReason }],
+  });
+
+  const texts = (entries: ReturnType<typeof input | typeof answer>[], live: object = {}) =>
+    transcriptRows({
+      entries: [input(1, "first", "Make a counter"), ...entries],
+      docs: { "pi.live": live },
+    }).rows.flatMap((row) => (row.kind === "assistant" ? [row.text] : []));
+
+  const failed = answer(2, "I'm buil", "error");
+  const partial = { role: "assistant", content: [{ type: "text", text: "I'm" }] };
+
+  // The part stays until the new try has something to show.
+  expect(texts([failed], { run: {}, generation: { retry: {} } })).toEqual(["I'm buil"]);
+  expect(texts([failed], { run: {}, generation: { message: partial } })).toEqual(["I'm"]);
+  expect(texts([failed, answer(3, "I'm building it", "stop")])).toEqual(["I'm building it"]);
+
+  // What the person stopped stays when they go on with a new prompt.
+  expect(
+    texts([
+      answer(2, "I'm buil", "aborted"),
+      input(3, "second", "Go on"),
+      answer(4, "Sure", "stop"),
+    ]),
+  ).toEqual(["I'm buil", "Sure"]);
+});
+
 test("a run the app's closing cut off says so, and one the person stopped does not", () => {
   const rows = (reason: string) =>
     transcriptRows({
