@@ -41,7 +41,7 @@ public extension AgentTool {
   var outputLimits: ToolOutputLimits? { nil }
   var resultSchema: JSONSchema? { nil }
 
-  func stopped(_ arguments: Arguments, _ context: ToolContext) async throws {}
+  @MainActor func stopped(_ arguments: Arguments, _ context: ToolContext) async throws {}
 }
 
 public enum ToolCaller: String, Sendable { case model, tools }

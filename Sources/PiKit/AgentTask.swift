@@ -41,7 +41,7 @@ public protocol AgentTask {
 }
 
 public extension AgentTask {
-  func stopped(at step: Step, input: Input, _ context: HookContext) async throws {}
+  @MainActor func stopped(at step: Step, input: Input, _ context: HookContext) async throws {}
 
   /// Asks for this task in a hook.
   static func request(_ input: Input) throws -> TaskRequest {
