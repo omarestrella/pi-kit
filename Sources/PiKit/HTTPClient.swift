@@ -154,7 +154,7 @@ extension HTTPClient: URLSessionDataDelegate {
 
       switch requests[id]?.redirect {
       case "follow":
-        completionHandler(request)
+        completionHandler(Self.redirected(request, from: task.originalRequest?.url))
       case "error":
         finish(id, failure: "The server redirected the request")
         completionHandler(nil)
@@ -186,6 +186,23 @@ extension HTTPClient: URLSessionDataDelegate {
 }
 
 extension HTTPClient {
+  /// A redirect to another origin goes on without the headers that can hold a
+  /// key. `URLSession` drops only `Authorization`, and providers have their own.
+  private static func redirected(_ request: URLRequest, from original: URL?) -> URLRequest {
+    func origin(_ url: URL?) -> [String?] { [url?.scheme, url?.host(), url?.port.map(String.init)] }
+
+    guard origin(request.url) != origin(original) else {
+      return request
+    }
+
+    var request = request
+    for name in (request.allHTTPHeaderFields ?? [:]).keys where !["accept", "content-type"].contains(name.lowercased()) {
+      request.setValue(nil, forHTTPHeaderField: name)
+    }
+
+    return request
+  }
+
   /// Failures that can pass on their own, such as a connection cut off when the
   /// app is left. Others, such as a bad certificate, fail the same way again.
   private static let temporaryFailures: Set<URLError.Code> = [

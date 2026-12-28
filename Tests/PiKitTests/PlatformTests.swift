@@ -203,6 +203,33 @@ struct PlatformTests {
     """) == #"[true,"new",302,"/new","The server redirected the request"]"#)
   }
 
+  @Test("a redirect takes keys along only within the same origin")
+  func redirectedKeys() async throws {
+    let answer: @Sendable (String) -> [TestServer.Step] = { request in
+      let text = request.lowercased()
+      let seen = ["x-api-key", "authorization", "x-custom", "content-type"].filter { text.contains("\($0):") }.joined(separator: " ")
+      if request.hasPrefix("POST /again") {
+        return [.send("HTTP/1.1 307 Temporary Redirect\r\nLocation: /end\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")]
+      }
+      return [.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: \(seen.utf8.count)\r\nConnection: close\r\n\r\n\(seen)")]
+    }
+    let other = try await TestServer(answer: answer)
+    let elsewhere = "\(other.url)/again"
+    let server = try await TestServer { request in
+      request.hasPrefix("POST /away")
+        ? [.send("HTTP/1.1 307 Temporary Redirect\r\nLocation: \(elsewhere)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")]
+        : answer(request)
+    }
+    #expect(try await run("""
+    const init = { method: "POST", body: "{}", headers: {
+      "x-api-key": "key", authorization: "Bearer key", "x-custom": "key", "content-type": "application/json",
+    } };
+    const away = await fetch("\(server.url)/away", init);
+    const same = await fetch("\(server.url)/again", init);
+    return [await away.text(), (await same.text()).includes("x-api-key")];
+    """) == #"["content-type",true]"#)
+  }
+
   @Test("closes the connection when the request is aborted")
   func aborts() async throws {
     let server = try await TestServer { _ in
