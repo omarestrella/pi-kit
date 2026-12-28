@@ -18,6 +18,16 @@ npm install
 .package(path: "../pi-kit")
 ```
 
+## Demo
+
+`Demo/PiKitDemo.xcodeproj` is a shopping list that a person and an agent keep together, for iPhone, iPad and Mac. After `npm install`, open it in Xcode and run it. To run it on a device, choose your team under Signing & Capabilities.
+
+**Play the Sample** runs a scripted conversation. **Choose a Model** takes an Anthropic, OpenAI or OpenRouter API key, and then you can ask for anything.
+
+- `ShoppingTools.swift` has the two tools, which add and remove items.
+- `ShoppingExtensions.swift` has the extensions. One puts the list in the prompt, one asks before items are removed, and one limits the list to ten items. The puzzle piece in the toolbar turns the last two on and off.
+- `ShoppingAgent.swift` opens the agent with them and follows its transcript.
+
 ## Use
 
 ```swift
