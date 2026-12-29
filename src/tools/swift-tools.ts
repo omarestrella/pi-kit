@@ -13,6 +13,10 @@ import type { Content, SwiftPark, SwiftTool, SwiftToolResult } from "../wire";
 const isObject = (value: unknown): value is JsonObject =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** What Swift sees of a tool's details: its own, or Pi's when a tool of Pi's made them. */
+export const swiftDetails = (details: unknown) =>
+  isObject(details) && "swift" in details ? details.swift : details;
+
 const isError = (diagnostic: { severity: string }) => diagnostic.severity === "error";
 
 /** A result as Swift sees it: what went wrong is part of the content. */

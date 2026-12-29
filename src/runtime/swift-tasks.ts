@@ -1,6 +1,5 @@
 import { defineTask, type NextTaskState, type TaskId } from "@earendil-works/pi-durable";
-import type { SwiftTask, SwiftTaskProgress } from "../wire";
-import type { JsonValue } from "./documents";
+import type { JsonValue, SwiftTask, SwiftTaskProgress } from "../wire";
 import type { SwiftContexts } from "./swift-context";
 
 /** `step` is Swift's own state. A new task has none, and Swift makes the first from the input. */

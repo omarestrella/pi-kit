@@ -1,6 +1,6 @@
 import Foundation
 
-/// The agent's folder as its file bridge sees it. Paths are relative
+/// A folder as its file bridge sees it. Paths are relative
 /// to the folder, use "/" separators, and never contain empty, "." or ".."
 /// segments; a path whose target (through any symbolic link) leaves the
 /// folder is refused.

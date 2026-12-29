@@ -152,7 +152,7 @@ function hookBuilders(
     onRunEnd: (handler) =>
       hook(GenerationTask, {
         onRunEnd: async (end, api, context) => {
-          const conversation = (await contexts.harness.conversation(api.conversationId, context))!;
+          const conversation = await contexts.conversation(api.conversationId, context);
 
           await contexts.call(handler, api, context, {
             event:
@@ -238,11 +238,12 @@ export function swiftExtension(contexts: SwiftContexts, extension: SwiftExtensio
   return defineExtension({
     name: extension.name,
     tools: swiftTools(contexts, extension.tools),
-    sections: extension.sections.map(({ name, handler }) =>
+    sections: extension.sections.map(({ name, handler, isTagged }) =>
       section(
         name,
         async ({ conversationId }, context) =>
           (await contexts.call<string | null>(handler, { conversationId }, context)) ?? undefined,
+        isTagged ? undefined : { tag: false },
       ),
     ),
     hooks: extension.hooks.map(({ kind, handler }) => hooks[kind](handler)),

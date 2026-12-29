@@ -2,10 +2,17 @@ import Foundation
 import PiKit
 
 extension AgentExtension {
-  /// A section is a part of the system prompt. PiKit writes it again before
-  /// each request, so the model always knows the list, whoever changed it.
-  static var listInPrompt: AgentExtension {
-    AgentExtension("list_in_prompt", sections: [
+  /// What the agent is: its tools and its system prompt. PiKit writes the
+  /// sections again before each request, so the model always knows the list,
+  /// whoever changed it.
+  static var shopping: AgentExtension {
+    AgentExtension("shopping", tools: [AddItems(), RemoveItems()], sections: [
+      .init("identity", isTagged: false) { _ in
+        """
+        You keep a shopping list with the person. Change it with your tools when they ask, and answer in a \
+        sentence or two. They see the list, so don't repeat it.
+        """
+      },
       .init("shopping_list") { context in
         let list = try await context.value(of: .shoppingList)
         guard !list.isEmpty else { return "The list is empty." }

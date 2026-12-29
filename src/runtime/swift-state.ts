@@ -5,8 +5,7 @@ import {
   type SignalToken,
 } from "@earendil-works/pi-durable";
 import { unknown } from "@earendil-works/pi-schema";
-import type { SwiftDocument } from "../wire";
-import type { JsonValue } from "./documents";
+import type { JsonValue, SwiftDocument } from "../wire";
 
 type Stored = { value: JsonValue };
 
@@ -59,12 +58,15 @@ export function signalToken(name: string) {
   return token;
 }
 
-/** The tasks a tool or task started, by the app's key, so running it again finds them. */
-export const StartedTasks = defineDoc<{ tasks: Record<string, number> }>({
-  kind: "pikit.started-tasks",
+/** The tasks and conversations a tool or task started, by the app's key, so running it again finds them. */
+export const StartedWork = defineDoc<{
+  tasks: Record<string, number>;
+  conversations: Record<string, number>;
+}>({
+  kind: "pikit.started-work",
   version: 1,
   scope: "task",
   checkpointWhen: () => false,
 
-  initial: () => ({ tasks: {} }),
+  initial: () => ({ tasks: {}, conversations: {} }),
 });

@@ -31,25 +31,29 @@ export interface NativeFiles {
   rename(from: string, to: string): NativeResult<null>;
 }
 
-/** The agent's database, which opens on its first use. */
+/** A SQLite database. */
 export interface NativeDatabase {
   /** Runs one statement and returns its rows. */
   rows(sql: string, params: unknown[]): NativeResult<object[]>;
   close(): void;
 }
 
-/** Installed by the Swift host as `globalThis.__piKitNative`. */
+/** Installed by the Swift host as `globalThis.__piKitNative`. Ids are those Swift gave its objects. */
 export interface PiKitNative {
-  files: NativeFiles;
-  database: NativeDatabase;
+  /** The folder of a `FolderEnvironment`. */
+  files(environment: number): NativeFiles;
+  /** Tells the app which files of the folder changed. */
+  filesChanged(environment: number, paths: string[]): void;
+  /** The database of a harness. */
+  database(harness: number): NativeDatabase;
   /** A provider's saved credential as JSON, or null when none is saved. */
-  credential(providerId: string): string | null;
+  credential(models: number, providerId: string): string | null;
   /** Saves (or, with null, deletes) a provider's credential, for example a refreshed sign-in. */
-  saveCredential(providerId: string, credential: string | null): void;
+  saveCredential(models: number, providerId: string, credential: string | null): void;
   /** Refreshes a provider's sign-in, saves it, and resolves to the credential as JSON. */
-  refreshCredential(providerId: string): Promise<string>;
+  refreshCredential(models: number, providerId: string): Promise<string>;
   /** The models a provider the app describes has now, as `SwiftModel[]` in JSON. */
-  providerModels(providerId: string): string;
+  providerModels(models: number, providerId: string): string;
   /**
    * Runs a Swift function: a tool, a hook, a task's step and so on. What it is
    * called with and what it resolves to are JSON, and it rejects when it throws.
@@ -57,10 +61,6 @@ export interface PiKitNative {
   runHandler(callId: string, handler: string, call: string): Promise<string>;
   /** Cancels the Swift task of a call. */
   cancelCall(callId: string): void;
-  /** Delivers one `TranscriptUpdate`, as JSON, to the app. */
-  transcript(update: string): void;
-  /** Tells the app which files the agent changed. */
-  filesChanged(paths: string[]): void;
 }
 
 declare global {

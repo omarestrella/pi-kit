@@ -56,7 +56,7 @@ extension AgentModel {
   }
 }
 
-/// The model each prompt goes to.
+/// The model that answers.
 struct ModelChoice: Codable, Hashable {
   var provider: String
   var id: String

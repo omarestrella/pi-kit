@@ -1,6 +1,6 @@
 import Foundation
 
-/// A value the app keeps in the agent's database, such as a score or a plan.
+/// A value the app keeps in a harness's storage, such as a score or a plan.
 ///
 ///     static let score = AgentDocument("score", in: .conversation, initial: 0)
 ///
@@ -25,19 +25,19 @@ public struct AgentDocument<Value: Codable & Sendable>: Sendable {
   /// What Pi stores, which has to be an object.
   struct Stored: Decodable { var value: Value }
 
-  func place(in conversationID: String?) throws -> [String: JSONValue] {
+  func place(in conversationID: ConversationID?) throws -> [String: JSONValue] {
     var place: [String: JSONValue] = ["document": .object([
       "name": .string(name), "scope": .string(scope.rawValue), "initial": try .encoding(initial),
       "copiedToForks": .bool(isCopiedToForks),
     ])]
-    place["conversation"] = conversationID.map(JSONValue.string)
+    place["conversation"] = conversationID.map { .int($0.rawValue) }
     return place
   }
 }
 
 public enum AgentDocumentScope: String, Sendable {
-  /// One value for the whole agent.
-  case agent = "session"
+  /// One value for the whole harness.
+  case harness = "session"
   /// One for each conversation.
   case conversation
   /// One for each running tool or task, gone when it ends.
@@ -66,27 +66,34 @@ public struct AgentSignal<Value: Codable & Sendable>: Sendable {
   }
 }
 
-/// One change to the agent's database, stored as a whole when the closure returns.
+/// One change to a harness's storage, stored as a whole when the closure returns.
 ///
 /// Pi does nothing else meanwhile, so keep it short, and use only the commit
-/// inside it: anything else throws. It takes one prompt or one signal, which
-/// has to come before entries and tasks. Documents can come at any point.
+/// inside it: anything else throws. It takes one submission or one signal,
+/// which has to come before entries, tasks and new conversations. Documents can
+/// come at any point.
 @MainActor
 public struct AgentCommit {
   let pi: PiLink
+  /// What made the commit, which goes on after it.
+  let owner: PiLink
 
-  public func value<Value>(of document: AgentDocument<Value>, in conversationID: String? = nil) async throws -> Value {
+  public func value<Value>(
+    of document: AgentDocument<Value>, in conversationID: ConversationID? = nil
+  ) async throws -> Value {
     try await pi.value(of: document, in: conversationID)
   }
 
-  public func set<Value>(_ document: AgentDocument<Value>, to value: Value, in conversationID: String? = nil) async throws {
+  public func set<Value>(
+    _ document: AgentDocument<Value>, to value: Value, in conversationID: ConversationID? = nil
+  ) async throws {
     var place = try document.place(in: conversationID)
     place["value"] = try .encoding(value)
     try await pi.tell("setValue", place)
   }
 
   public func update<Value>(
-    _ document: AgentDocument<Value>, in conversationID: String? = nil, _ change: (inout Value) throws -> Void
+    _ document: AgentDocument<Value>, in conversationID: ConversationID? = nil, _ change: (inout Value) throws -> Void
   ) async throws {
     var value = try await value(of: document, in: conversationID)
     try change(&value)
@@ -94,12 +101,12 @@ public struct AgentCommit {
   }
 
   /// Deletes the value, which is the initial one again.
-  public func remove(_ document: AgentDocument<some Codable>, in conversationID: String? = nil) async throws {
+  public func remove(_ document: AgentDocument<some Codable>, in conversationID: ConversationID? = nil) async throws {
     try await pi.tell("removeValue", document.place(in: conversationID))
   }
 
-  /// Adds an entry of the app's own to the conversation, which the transcript
-  /// shows and the model does not read. Returns its id.
+  /// Adds an entry of the app's own to the conversation, which the
+  /// model does not read. Returns its id.
   @discardableResult
   public func append(kind: String, data: JSONValue? = nil) async throws -> Int {
     var entry: [String: JSONValue] = ["kind": .string(kind)]
@@ -124,17 +131,17 @@ public struct AgentCommit {
     try await pi.ask("sendSignal", signal.sending(value, key: key, to: taskID))
   }
 
-  /// Sends a prompt to the conversation, for the model it used last. Returns
-  /// its submission id. Unlike `PiAgent.submit`, it does not refuse while
-  /// another conversation works.
+  /// Hands something to the conversation. Use the submission after the commit.
   @discardableResult
-  public func submit(
-    _ text: String, content: [AgentContent]? = nil, requestID: String, whenBusy: AgentPrompt.WhenBusy = .followUp
-  ) async throws -> Int {
-    try await pi.ask("submit", [
-      "requestID": .string(requestID), "text": .string(text), "content": .encoding(content ?? [.text(text)]),
-      "steers": .bool(whenBusy == .steer),
-    ])
+  public func submit(_ draft: SubmissionDraft) async throws -> Submission {
+    Submission(id: try await pi.ask("submit", ["submission": .encoding(draft)]), pi: owner)
+  }
+
+  /// Creates a conversation. Use its handle after the commit, and its `id` in it.
+  public func createConversation(
+    _ settings: ConversationSettings = ConversationSettings()
+  ) async throws -> Conversation {
+    Conversation(id: try await pi.ask("createConversation", ["settings": .encoding(settings)]), pi: owner)
   }
 }
 

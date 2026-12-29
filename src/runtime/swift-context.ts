@@ -11,6 +11,7 @@ import {
   type HookApi,
   type RegistryReader,
   type SignalResult,
+  type SubmissionDraft,
   type SubmissionId,
   type Task,
   type TaskId,
@@ -20,46 +21,38 @@ import {
 import type { PiKitNative } from "../host/native";
 import { swiftCall, type SwiftOps } from "../host/swift-call";
 import type {
-  Content,
+  JsonValue,
   SwiftConversationSettings,
   SwiftDocument,
   SwiftOutcome,
   SwiftSelection,
   SwiftSettlement,
+  SwiftSubmission,
 } from "../wire";
-import {
-  ConversationCatalog,
-  asConversationId,
-  promptEntryKind,
-  type JsonValue,
-  type PromptEntry,
-} from "./documents";
-import { piContext } from "./pi-context";
-import { StartedTasks, documentToken, signalToken } from "./swift-state";
+import { conversationOps } from "./conversation-ops";
+import { swiftEntry } from "./entries";
+import { StartedWork, documentToken, signalToken } from "./swift-state";
 
 type RunnableTask = Task<JsonValue, { phase: string }, JsonValue, object>;
 
 /** Where a call to Swift comes from. */
 type Origin = { conversationId: ConversationId; taskId?: TaskId };
 
-type DocumentPlace = { document: SwiftDocument; conversation?: string };
+type DocumentPlace = { document: SwiftDocument; conversation?: ConversationId };
 
 type StartTask = { task: string; input: JsonValue; background?: boolean };
 
 export const messageText = (message: AssistantMessage) =>
   message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n\n");
 
-/** PiKit's own extensions, which every conversation has: its tools and instructions, and tool search. */
-export const baseExtensions: readonly string[] = ["app", "tool-search"];
-
 const named = (names: readonly string[]) => names.map((name) => ({ name })) as never[];
 
 // Pi stores the names of the tools and extensions it is given, and reads nothing else of them.
-const selection = (value: SwiftSelection | null | undefined, base: readonly string[] = []) =>
+const selection = (value: SwiftSelection | null | undefined) =>
   value === undefined || value === null
     ? value
     : value.only
-      ? named([...base, ...value.only])
+      ? named(value.only)
       : { remove: named(value.except ?? []) };
 
 export function agentChange(settings: SwiftConversationSettings): AgentChange {
@@ -68,7 +61,7 @@ export function agentChange(settings: SwiftConversationSettings): AgentChange {
   return {
     ...(model ? { model } : {}),
     ...(reasoning ? { thinkingLevel: reasoning === "none" ? "off" : reasoning } : {}),
-    extensions: selection(extensions, baseExtensions),
+    extensions: selection(extensions),
     tools: selection(tools),
     modelTools: selection(offeredTools),
     ...(instructions === undefined ? {} : { instructions: instructions || null }),
@@ -76,14 +69,6 @@ export function agentChange(settings: SwiftConversationSettings): AgentChange {
     ...(settings.compaction ? { compaction: settings.compaction } : {}),
   };
 }
-
-const swiftEntry = ({ id, kind, data, model, byTaskId }: EntryRecord) => ({
-  id,
-  kind,
-  data,
-  messages: model ?? [],
-  taskID: byTaskId,
-});
 
 /** An entry kind of the app's own. */
 function appEntry(kind: string, data: JsonValue | undefined, text: string | undefined) {
@@ -100,6 +85,37 @@ function appEntry(kind: string, data: JsonValue | undefined, text: string | unde
   };
 }
 
+/** What Swift handed to a conversation, as Pi takes it. */
+export function submissionDraft(submission: SwiftSubmission): SubmissionDraft {
+  const { requestID } = submission;
+  const common = requestID === undefined ? {} : { requestId: requestID };
+
+  switch (submission.type) {
+    case "input": {
+      const { content, whenBusy, whenIdle, onAbort, entry } = submission;
+
+      return {
+        ...common,
+        type: "input",
+        content,
+        whenBusy,
+        ...(whenIdle ? { whenIdle } : {}),
+        ...(onAbort ? { onAbort } : {}),
+        ...(entry ? { entry } : {}),
+      };
+    }
+
+    case "write":
+      return {
+        ...common,
+        type: "write",
+        entry: appEntry(submission.kind, submission.data, submission.text),
+      };
+    case "continue":
+      return { ...common, type: "continue" };
+  }
+}
+
 /**
  * What Swift code can ask Pi, for each place it runs in: a hook, a tool, a task, a commit, or
  * the app itself. The ops read through the Harness, whose committed state every place sees.
@@ -112,31 +128,14 @@ export class SwiftContexts {
     private readonly registry: RegistryReader,
   ) {}
 
-  async catalog(context: Context) {
-    return (await this.harness.snapshot(ConversationCatalog, context))?.conversations ?? {};
-  }
+  async conversation(id: ConversationId, context: Context): Promise<Conversation> {
+    const conversation = await this.harness.conversation(id, context);
 
-  /** The app's id for a conversation, which is the only one Swift knows. */
-  async appId(id: ConversationId, context: Context) {
-    const found = Object.entries(await this.catalog(context)).find(
-      ([, conversation]) => conversation.id === Number(id),
-    );
-
-    if (!found) {
-      throw new Error(`Conversation ${id} is not one of the app's`);
-    }
-
-    return found[0];
-  }
-
-  async conversation(id: string, context: Context): Promise<Conversation> {
-    const found = (await this.catalog(context))[id];
-
-    if (!found) {
+    if (!conversation) {
       throw new Error(`There is no conversation ${id}`);
     }
 
-    return (await this.harness.conversation(asConversationId(found.id), context))!;
+    return conversation;
   }
 
   task(name: string) {
@@ -159,7 +158,7 @@ export class SwiftContexts {
     return swiftCall<Reply>(this.native, handler, {
       event: call.event,
       context: {
-        conversationID: await this.appId(origin.conversationId, context),
+        conversationID: origin.conversationId,
         taskID: origin.taskId,
         ...call.details,
       },
@@ -169,7 +168,7 @@ export class SwiftContexts {
   }
 
   // Which document an address means: the conversation or task the code runs in, unless it names another.
-  async owner({ document, conversation }: DocumentPlace, origin: Partial<Origin>, tx?: Tx) {
+  owner({ document, conversation }: DocumentPlace, origin: Partial<Origin>) {
     if (document.scope === "session") {
       return [];
     }
@@ -182,45 +181,30 @@ export class SwiftContexts {
       return [origin.taskId];
     }
 
-    if (conversation === undefined) {
-      if (origin.conversationId === undefined) {
-        throw new Error(`${document.name} belongs to a conversation. Name the conversation`);
-      }
+    const owner = conversation ?? origin.conversationId;
 
-      return [origin.conversationId];
+    if (owner === undefined) {
+      throw new Error(`${document.name} belongs to a conversation. Name the conversation`);
     }
 
-    const conversations = tx
-      ? (await tx.doc(ConversationCatalog)).conversations
-      : await this.catalog(piContext);
-
-    if (!conversations[conversation]) {
-      throw new Error(`There is no conversation ${conversation}`);
-    }
-
-    return [asConversationId(conversations[conversation].id)];
+    return [owner];
   }
 
   /** Committed state: the app's documents, the conversation's entries, and its agent. */
   readOps(origin: Partial<Origin>, context: Context): SwiftOps {
-    const here = async (conversation: string | undefined) => {
-      if (conversation !== undefined) {
-        return this.conversation(conversation, context);
-      }
-
-      return (await this.harness.conversation(origin.conversationId!, context))!;
-    };
+    const here = (conversation: ConversationId | undefined) =>
+      this.conversation(conversation ?? origin.conversationId!, context);
 
     return {
       value: async (place: DocumentPlace) =>
         (await this.harness.snapshot(
           documentToken(place.document),
-          ...((await this.owner(place, origin)) as [ConversationId]),
+          ...(this.owner(place, origin) as [ConversationId]),
           context,
         )) ?? null,
 
       entries: async (query: {
-        conversation?: string;
+        conversation?: ConversationId;
         from?: number;
         to?: number;
         newestFirst: boolean;
@@ -242,16 +226,14 @@ export class SwiftContexts {
         return page.items.map(swiftEntry);
       },
 
-      agent: async ({ conversation }: { conversation?: string }) => {
+      agent: async ({ conversation }: { conversation?: ConversationId }) => {
         const agent = await (await here(conversation)).agent(context);
 
         return {
           model: agent.model,
           reasoning: agent.thinkingLevel === "off" ? "none" : agent.thinkingLevel,
           tools: agent.tools.map((tool) => tool.name),
-          extensions: agent.extensions
-            .map((extension) => extension.name)
-            .filter((name) => !baseExtensions.includes(name)),
+          extensions: agent.extensions.map((extension) => extension.name),
           instructions: agent.instructions,
           maxTurns: agent.maxTurns,
         };
@@ -290,7 +272,7 @@ export class SwiftContexts {
         let id: number | undefined;
 
         await commit(async (tx) => {
-          const started = await tx.doc(StartedTasks, origin.taskId);
+          const started = await tx.doc(StartedWork, origin.taskId);
           id = started.tasks[key];
 
           if (id === undefined) {
@@ -304,6 +286,8 @@ export class SwiftContexts {
 
       ...this.waitOps(context),
 
+      ...conversationOps(this, context),
+
       openConversation: async ({
         name,
         settings,
@@ -311,52 +295,24 @@ export class SwiftContexts {
         name: string;
         settings: SwiftConversationSettings;
       }) => {
-        const parent = await this.appId(origin.conversationId, context);
-        const id = `${parent}/${origin.taskId}/${name}`;
+        let id: number | undefined;
 
         await commit(async (tx) => {
-          const { conversations } = await tx.doc(ConversationCatalog);
+          const started = await tx.doc(StartedWork, origin.taskId);
+          id = started.conversations[name];
 
-          if (conversations[id]) {
-            return;
+          if (id === undefined) {
+            const created = await tx.createConversation({
+              ownership: { kind: "task", taskId: origin.taskId },
+            });
+
+            id = Number(created.id);
+            started.conversations[name] = id;
+            await configure(tx, created.id, agentChange(settings));
           }
-
-          const created = await tx.createConversation({
-            ownership: { kind: "task", taskId: origin.taskId },
-          });
-
-          conversations[id] = { id: Number(created.id), archived: false, parent };
-          await configure(tx, created.id, agentChange(settings));
         });
 
         return id;
-      },
-
-      ask: async (question: {
-        conversation: string;
-        requestID: string;
-        text: string;
-        content: Content[];
-        steers: boolean;
-      }) => {
-        const conversation = await this.conversation(question.conversation, context);
-        const entry: PromptEntry = { requestId: question.requestID, text: question.text };
-        const submission = await conversation.submit(
-          {
-            type: "input",
-            requestId: question.requestID,
-            content: question.content,
-            whenBusy: question.steers ? "steer" : "followUp",
-            entry: { kind: promptEntryKind, data: entry },
-          },
-          context,
-        );
-
-        return this.settlement(submission.id, context);
-      },
-
-      stopConversation: async ({ conversation }: { conversation: string }) => {
-        await (await this.conversation(conversation, context)).abort(context);
       },
     };
   }
@@ -458,10 +414,7 @@ export class SwiftContexts {
     };
 
     const draft = async (place: DocumentPlace) =>
-      tx.doc(
-        documentToken(place.document),
-        ...((await this.owner(place, origin, tx)) as [ConversationId]),
-      );
+      tx.doc(documentToken(place.document), ...(this.owner(place, origin) as [ConversationId]));
 
     await swiftCall(this.native, handler, {
       signal: context.abortSignal,
@@ -476,7 +429,7 @@ export class SwiftContexts {
         removeValue: async (place: DocumentPlace) =>
           tx.retireDoc(
             documentToken(place.document),
-            ...((await this.owner(place, origin, tx)) as [ConversationId]),
+            ...(this.owner(place, origin) as [ConversationId]),
           ),
         append: async (entry: { kind: string; data?: JsonValue }) =>
           (await tx.appendEntry(target(), appEntry(entry.kind, entry.data, undefined))).id,
@@ -488,17 +441,16 @@ export class SwiftContexts {
           value: JsonValue;
         }): Promise<SignalResult> =>
           tx.signal(sent.task as TaskId, signalToken(sent.signal), sent.key, sent.value),
-        submit: ({ requestID, text, content, steers }: SubmitInCommit) => {
+        submit: ({ submission }: { submission: SwiftSubmission }) => {
           target();
-          const entry: PromptEntry = { requestId: requestID, text };
 
-          return conversation!.admit(tx, {
-            type: "input",
-            requestId: requestID,
-            content,
-            whenBusy: steers ? "steer" : "followUp",
-            entry: { kind: promptEntryKind, data: entry },
-          });
+          return conversation!.admit(tx, submissionDraft(submission));
+        },
+        createConversation: async ({ settings }: { settings: SwiftConversationSettings }) => {
+          const { id } = await tx.createConversation({ ownership: { kind: "ownerless" } });
+          await configure(tx, id, agentChange(settings));
+
+          return id;
         },
       },
     });
@@ -540,18 +492,4 @@ export class SwiftContexts {
 
     return message?.role === "assistant" ? messageText(message) : undefined;
   }
-
-  /** Appends an entry of the app's own. With `text`, the model reads it as a message. */
-  async write(
-    conversation: Conversation,
-    entry: { kind: string; data?: JsonValue; text?: string },
-    context: Context,
-  ) {
-    await conversation.submit(
-      { type: "write", entry: appEntry(entry.kind, entry.data, entry.text) },
-      context,
-    );
-  }
 }
-
-type SubmitInCommit = { requestID: string; text: string; content: Content[]; steers: boolean };

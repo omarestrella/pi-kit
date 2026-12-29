@@ -1,9 +1,13 @@
 import { arr, bool, int, obj, opt, str, union } from "@earendil-works/pi-schema";
-import { defineTool, type ToolRegistration } from "@earendil-works/pi-durable";
+import {
+  defineTool,
+  type ToolExecutionApi,
+  type ToolRegistration,
+} from "@earendil-works/pi-durable";
 import { createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import type { Context } from "@earendil-works/chord/context";
 import { getOrThrow } from "@earendil-works/pi-durable/env";
-import { WORKSPACE_ROOT, type FolderExecutionEnv } from "../host/folder-env";
+import { FolderExecutionEnv, WORKSPACE_ROOT } from "../host/folder-env";
 
 const defaultLimit = 200;
 const maxGrepBytes = 1024 * 1024;
@@ -62,13 +66,21 @@ function paged<T>(items: T[], limit = defaultLimit, offset = 0) {
   return { slice, note: next === undefined ? "" : `\n(more results: offset ${next})` };
 }
 
+function folder({ env }: Pick<ToolExecutionApi, "env">) {
+  if (!(env instanceof FolderExecutionEnv)) {
+    throw new Error("The harness has no folder to work in");
+  }
+
+  return env;
+}
+
 /**
  * The folder's file tools: pi-durable's read, write and edit, and ls, find,
  * grep and delete over a whole folder.
- * Every path goes through the environment, which confines it to the folder.
+ * Every path goes through the harness's environment, which confines it to the folder.
  */
-export function fileTools(env: FolderExecutionEnv): ToolRegistration[] {
-  const listing = async (path: string, context: Context) =>
+export function fileTools(): ToolRegistration[] {
+  const listing = async (env: FolderExecutionEnv, path: string, context: Context) =>
     getOrThrow(await env.listFiles(path, { hidden: true }, context)).entries;
 
   const ls = defineTool({
@@ -83,7 +95,8 @@ export function fileTools(env: FolderExecutionEnv): ToolRegistration[] {
       { open: true },
     ),
     replay: "safe",
-    execute: async ({ path, limit, offset }, _api, context) => {
+    execute: async ({ path, limit, offset }, api, context) => {
+      const env = folder(api);
       const entries = await env.listDir(path, context);
 
       if (!entries.ok) {
@@ -116,10 +129,11 @@ export function fileTools(env: FolderExecutionEnv): ToolRegistration[] {
       { open: true },
     ),
     replay: "safe",
-    execute: async ({ path, pattern, exclude, limit, offset }, _api, context) => {
+    execute: async ({ path, pattern, exclude, limit, offset }, api, context) => {
+      const env = folder(api);
       const match = globPattern(pattern);
       const skip = patterns(exclude);
-      const entries = (await listing(path ?? WORKSPACE_ROOT, context)).filter(
+      const entries = (await listing(env, path ?? WORKSPACE_ROOT, context)).filter(
         (entry) => match.test(entry.path) && !excluded(entry.path, skip),
       );
 
@@ -151,7 +165,8 @@ export function fileTools(env: FolderExecutionEnv): ToolRegistration[] {
       { open: true },
     ),
     replay: "safe",
-    execute: async (args, _api, context) => {
+    execute: async (args, api, context) => {
+      const env = folder(api);
       const root = args.path ?? WORKSPACE_ROOT;
       const info = await env.fileInfo(root, context);
 
@@ -175,7 +190,7 @@ export function fileTools(env: FolderExecutionEnv): ToolRegistration[] {
       const files =
         info.value.kind === "file"
           ? [{ path: info.value.name, absolute: info.value.path }]
-          : (await listing(root, context))
+          : (await listing(env, root, context))
               .filter(
                 (entry) =>
                   entry.kind === "file" &&
@@ -246,7 +261,8 @@ export function fileTools(env: FolderExecutionEnv): ToolRegistration[] {
       { open: true },
     ),
     replay: "unsafe",
-    execute: async ({ path, recursive }, _api, context) => {
+    execute: async ({ path, recursive }, api, context) => {
+      const env = folder(api);
       const result = await env.remove(path, { recursive, force: true }, context);
 
       return result.ok ? text(`Deleted ${path}`) : failure(result.error.message);

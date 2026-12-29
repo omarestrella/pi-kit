@@ -145,16 +145,16 @@ public enum RoundDecision: Codable, Equatable, Sendable {
 
 extension AgentTask {
   @MainActor
-  func definition(_ functions: SwiftFunctions) -> [String: Any] {
+  func definition(_ add: (AgentHandler) -> String) -> JSONValue {
     [
-      "name": Self.name,
-      "handler": functions.add(AgentHandler { (event: TaskEvent<Self>, context: TaskContext) in
+      "name": .string(Self.name),
+      "handler": .string(add(AgentHandler { (event: TaskEvent<Self>, context: TaskContext) in
         try await run(event.step ?? start(event.input), input: event.input, context)
-      }),
-      "stopped": functions.add(AgentHandler { (event: TaskEvent<Self>, context: HookContext) -> JSONValue in
+      })),
+      "stopped": .string(add(AgentHandler { (event: TaskEvent<Self>, context: HookContext) -> JSONValue in
         try await stopped(at: event.step ?? start(event.input), input: event.input, context)
         return .null
-      }),
+      })),
     ]
   }
 }

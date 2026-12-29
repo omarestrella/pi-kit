@@ -1,6 +1,6 @@
 import Foundation
 
-/// How every conversation of an agent runs. What is `nil` is Pi's default.
+/// How every conversation of a harness runs. What is `nil` is Pi's default.
 public struct AgentSettings: Encodable, Equatable, Sendable {
   /// Tries of a failed model request.
   public struct Retry: Encodable, Equatable, Sendable {
@@ -55,6 +55,27 @@ public struct AgentSettings: Encodable, Equatable, Sendable {
     }
   }
 
+  /// How often answers and tool output that are still being made are saved, which is when a watch sees them.
+  public struct Progress: Encodable, Equatable, Sendable {
+    public var answerInterval: Duration?
+    public var outputInterval: Duration?
+
+    public init(answerInterval: Duration? = nil, outputInterval: Duration? = nil) {
+      self.answerInterval = answerInterval
+      self.outputInterval = outputInterval
+    }
+
+    private enum CodingKeys: String, CodingKey {
+      case answerInterval = "partialIntervalMs", outputInterval = "outputIntervalMs"
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      try container.encodeIfPresent(answerInterval?.milliseconds, forKey: .answerInterval)
+      try container.encodeIfPresent(outputInterval?.milliseconds, forKey: .outputInterval)
+    }
+  }
+
   public enum ToolExecution: String, Encodable, Sendable { case parallel, sequential }
 
   /// How many waiting prompts the agent takes at once.
@@ -81,11 +102,17 @@ public struct AgentSettings: Encodable, Equatable, Sendable {
   public var afterFailedRun: FailedRun?
   /// How often in a row the app may quit during the same step before Pi gives up on it.
   public var restartLimit: Int?
+  public var progress: Progress?
+  /// How long Pi keeps what an idle conversation's model read in memory.
+  public var contextRetention: Duration?
+  /// How long Pi keeps a document in memory that nothing watches.
+  public var documentRetention: Duration?
 
   public init(
     retry: Retry? = nil, compaction: CompactionSettings? = nil, requests: Requests? = nil,
     toolExecution: ToolExecution? = nil, steeringMode: QueueMode? = nil, followUpMode: QueueMode? = nil,
-    afterFailedRun: FailedRun? = nil, restartLimit: Int? = nil
+    afterFailedRun: FailedRun? = nil, restartLimit: Int? = nil, progress: Progress? = nil,
+    contextRetention: Duration? = nil, documentRetention: Duration? = nil
   ) {
     self.retry = retry
     self.compaction = compaction
@@ -95,10 +122,29 @@ public struct AgentSettings: Encodable, Equatable, Sendable {
     self.followUpMode = followUpMode
     self.afterFailedRun = afterFailedRun
     self.restartLimit = restartLimit
+    self.progress = progress
+    self.contextRetention = contextRetention
+    self.documentRetention = documentRetention
   }
 
   private enum CodingKeys: String, CodingKey {
-    case retry, compaction, requests = "stream", toolExecution, steeringMode, followUpMode, afterFailedRun, restartLimit
+    case retry, compaction, requests = "stream", toolExecution, steeringMode, followUpMode, afterFailedRun,
+         restartLimit, progress, contextRetention = "contextRetentionMs", documentRetention = "documentRetentionMs"
+  }
+
+  public func encode(to encoder: Encoder) throws {
+    var container = encoder.container(keyedBy: CodingKeys.self)
+    try container.encodeIfPresent(retry, forKey: .retry)
+    try container.encodeIfPresent(compaction, forKey: .compaction)
+    try container.encodeIfPresent(requests, forKey: .requests)
+    try container.encodeIfPresent(toolExecution, forKey: .toolExecution)
+    try container.encodeIfPresent(steeringMode, forKey: .steeringMode)
+    try container.encodeIfPresent(followUpMode, forKey: .followUpMode)
+    try container.encodeIfPresent(afterFailedRun, forKey: .afterFailedRun)
+    try container.encodeIfPresent(restartLimit, forKey: .restartLimit)
+    try container.encodeIfPresent(progress, forKey: .progress)
+    try container.encodeIfPresent(contextRetention?.milliseconds, forKey: .contextRetention)
+    try container.encodeIfPresent(documentRetention?.milliseconds, forKey: .documentRetention)
   }
 }
 
@@ -151,12 +197,11 @@ public struct ConversationSettings: Encodable, Equatable, Sendable {
     }
   }
 
-  /// A prompt brings its own model and reasoning, so these are for
-  /// conversations a tool or task starts.
+  /// A conversation needs one before it can answer.
   public var model: AgentState.Model?
   /// One of the model's reasoning levels.
   public var reasoning: String?
-  /// By name. PiKit's own tools and the configuration's are always there.
+  /// By name.
   public var extensions: Selection?
   /// The tools that can run, by name.
   public var tools: Selection?
@@ -217,7 +262,7 @@ public struct LiveTask: Decodable, Equatable, Identifiable, Sendable {
   public let id: Int
   /// The `AgentTask` name, or one of Pi's such as `pi.tool`.
   public let name: String
-  public let conversationID: String?
+  public let conversationID: ConversationID
   /// The task that started it.
   public let ownerID: Int?
   public let status: Status

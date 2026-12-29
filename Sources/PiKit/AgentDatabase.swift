@@ -2,8 +2,8 @@ import Foundation
 import JavaScriptCore
 import SQLite3
 
-/// The SQLite database an agent keeps its conversations in. Only its agent's
-/// JavaScript uses it, on the main thread.
+/// The SQLite database behind a harness. Only its JavaScript uses it, on the
+/// main thread.
 final class AgentDatabase {
   struct Failure: LocalizedError {
     let message: String

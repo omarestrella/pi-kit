@@ -7,49 +7,16 @@ private struct Refused: LocalizedError { var errorDescription: String? { "Not to
 @Suite("AgentExtension", .timeLimit(.minutes(1)))
 @MainActor
 final class AgentExtensionTests {
-  private let root = FileManager.default.temporaryDirectory
-    .appendingPathComponent("pi-kit-extensions-\(UUID().uuidString)", isDirectory: true)
-  private var tools: [TranscriptRow.Tool] = []
-  private var logs: [String] = []
+  private let stage: Stage
 
-  deinit { try? FileManager.default.removeItem(at: root) }
-
-  private func open(_ extensions: [AgentExtension], _ scripted: [PiAgent.ScriptedTurn]) async throws -> PiAgent {
-    let folder = root.appendingPathComponent("folder", isDirectory: true)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-    let agent = try await PiAgent(
-      .init(
-        folder: folder, storage: root.appendingPathComponent("storage"), instructions: "You play games.",
-        tools: [RollDice()], extensions: extensions
-      ),
-      credentials: Credentials(),
-      events: .init(
-        transcript: { [weak self] update in
-          for case .tool(let row) in update.rows where [.done, .failed].contains(row.status) {
-            self?.tools.append(row)
-          }
-        },
-        log: { [weak self] in self?.logs.append($0) }
-      ),
-      scripted: scripted
-    )
-    try await agent.watch(conversationID: "game")
-    return agent
-  }
-
-  private func submit(_ agent: PiAgent) async throws {
-    _ = try await agent.submit(AgentPrompt(
-      conversationID: "game", requestID: "request-1", text: "Play", provider: "scripted",
-      modelID: "model", reasoning: "none"
-    ))
-  }
+  init() throws { stage = try Stage() }
 
   @Test("tool hooks block a call, change its arguments and replace its result")
   func toolHooks() async throws {
     var calls: [AgentHook.ToolCall] = []
-    var conversations: Set<String> = []
+    var conversations: Set<ConversationID> = []
     var results: [ToolResult] = []
-    let agent = try await open(
+    let harness = try await stage.open(
       [
         AgentExtension("rules", hooks: [
           .beforeTool { call, context in
@@ -75,15 +42,16 @@ final class AgentExtensionTests {
         .tool("roll_dice", ["sides": 6]), .text("Done."),
       ]
     )
-    try await submit(agent)
-    try await agent.waitForIdle()
+    try await stage.submit()
+    try await harness.waitForIdle()
 
     #expect(calls.count == 3)
-    #expect(conversations == ["game"])
+    #expect(conversations == [stage.conversation.id])
     #expect(calls.allSatisfy { $0.name == "roll_dice" && !$0.id.isEmpty })
-    #expect(tools.map(\.status) == [.failed, .done, .done])
-    #expect(tools.first?.output == "Tool call blocked: Coins are not dice")
-    #expect(tools.dropFirst().map(\.output) == ["Rolled 8\n\nYour turn", "Rolled 6\n\nYour turn"])
+    let tools = try await stage.results()
+    #expect(tools.map(\.isError) == [true, false, false])
+    #expect(tools.first?.text.contains("Tool call blocked: Coins are not dice") == true)
+    #expect(tools.dropFirst().map(\.text) == ["Rolled 8\n\nYour turn", "Rolled 6\n\nYour turn"])
     // The replacement brought no details, so the tool's own stay.
     #expect(tools.last?.details == ["value": 6])
     // A hook reads what went wrong, not only that something did.
@@ -92,20 +60,20 @@ final class AgentExtensionTests {
     } else {
       Issue.record("the blocked call had no text")
     }
-    await agent.close()
+    await harness.close()
   }
 
   @Test("a replaced error keeps only the new text")
   func replacedError() async throws {
-    let agent = try await open(
+    let harness = try await stage.open(
       [AgentExtension("kind", hooks: [.afterTool { _, _, _ in .error("Pick a smaller dice") }])],
       [.tool("roll_dice", ["sides": 21]), .text("Done.")]
     )
-    try await submit(agent)
-    try await agent.waitForIdle()
-    #expect(tools.map(\.output) == ["Pick a smaller dice"])
-    #expect(tools.map(\.status) == [.failed])
-    await agent.close()
+    try await stage.submit()
+    try await harness.waitForIdle()
+    #expect(try await stage.outputs() == ["Pick a smaller dice"])
+    #expect(try await stage.results().map(\.isError) == [true])
+    await harness.close()
   }
 
   @Test("sections, request hooks and run hooks see the conversation")
@@ -114,25 +82,25 @@ final class AgentExtensionTests {
     var responses: [AgentHook.Response] = []
     var ends: [AgentHook.RunEnd] = []
     let (ended, end) = AsyncStream<Void>.makeStream()
-    let agent = try await open(
+    let harness = try await stage.open(
       [
         AgentExtension(
           "score",
           sections: [
-            .init("score") { "Score in \($0.conversationID): \(responses.count)" },
+            .init("score") { "Score in \($0.conversationID.rawValue): \(responses.count)" },
             .init("empty") { _ in nil },
           ],
           hooks: [
             .beforeRequest { request, context in
               requests.append(request)
-              #expect(context.conversationID == "game")
+              #expect(context.conversationID == self.stage.conversation.id)
               return nil
             },
             .afterResponse { response, _ in responses.append(response) },
             .onYield { response, _ in response.text == "Is it my turn?" ? .sendBack("Yes, play") : .accept },
             .onRunEnd { runEnd, context in
               ends.append(runEnd)
-              #expect(context.conversationID == "game")
+              #expect(context.conversationID == self.stage.conversation.id)
               end.yield()
             },
           ]
@@ -140,28 +108,28 @@ final class AgentExtensionTests {
       ],
       [.text("Is it my turn?"), .text("I win.")]
     )
-    try await submit(agent)
-    try await agent.waitForIdle()
+    try await stage.submit()
+    try await harness.waitForIdle()
     for await _ in ended { break }
 
     #expect(requests.count == 2)
     let first = requests.first?.messages.map(\.quotedString).joined() ?? ""
     let second = requests.last?.messages.map(\.quotedString).joined() ?? ""
-    #expect(first.contains("Score in game: 0"), "\(first)")
+    #expect(first.contains("Score in \(stage.conversation.id.rawValue): 0"), "\(first)")
     #expect(!first.contains("<empty>"))
-    #expect(second.contains("Score in game: 1"), "\(second)")
+    #expect(second.contains("Score in \(stage.conversation.id.rawValue): 1"), "\(second)")
     #expect(second.contains("Yes, play"))
     #expect(responses.map(\.text) == ["Is it my turn?", "I win."])
     #expect(responses.last?.message.objectValue?["stopReason"] == "stop")
     #expect(ends.map(\.outcome) == [.answered])
     #expect(ends.first?.answer == "I win.")
-    await agent.close()
-    #expect(!logs.contains { $0.hasPrefix("[error]") }, "\(logs)")
+    await harness.close()
+    #expect(stage.errors == [])
   }
 
   @Test("a hook that throws is logged and skipped, but blocks the tool it guards")
   func throwing() async throws {
-    let agent = try await open(
+    let harness = try await stage.open(
       [AgentExtension("grumpy", hooks: [
         .beforeTool { call, _ in
           if call.arguments.objectValue?["sides"] == 2 { throw Refused() }
@@ -171,11 +139,11 @@ final class AgentExtensionTests {
       ])],
       [.tool("roll_dice", ["sides": 2]), .tool("roll_dice", ["sides": 6]), .text("Done.")]
     )
-    try await submit(agent)
-    try await agent.waitForIdle()
-    #expect(tools.map(\.output) == ["Tool call blocked: Not today", "Rolled 6"])
-    #expect(logs.contains { $0.contains("grumpy") && $0.contains("Not today") }, "\(logs)")
-    await agent.close()
+    try await stage.submit()
+    try await harness.waitForIdle()
+    #expect(try await stage.outputs() == ["Tool call blocked: Not today", "Rolled 6"])
+    #expect(stage.logs.contains { $0.contains("grumpy") && $0.contains("Not today") }, "\(stage.logs)")
+    await harness.close()
   }
 
   @Test("stopping the agent cancels a hook that waits")
@@ -183,7 +151,7 @@ final class AgentExtensionTests {
     let (started, start) = AsyncStream<Void>.makeStream()
     let (cancelled, cancel) = AsyncStream<Void>.makeStream()
     let (ended, end) = AsyncStream<AgentHook.RunEnd.Outcome>.makeStream()
-    let agent = try await open(
+    let harness = try await stage.open(
       [AgentExtension("approval", hooks: [
         .beforeTool { _, _ in
           start.yield()
@@ -194,22 +162,22 @@ final class AgentExtensionTests {
       ])],
       [.tool("roll_dice", ["sides": 6])]
     )
-    try await submit(agent)
+    try await stage.submit()
     for await _ in started { break }
-    try await agent.stop(conversationID: "game")
+    try await stage.conversation.abort()
     for await _ in cancelled { break }
     for await outcome in ended {
       #expect(outcome == .stopped)
       break
     }
-    #expect(!tools.contains { $0.status == .done })
-    await agent.close()
+    #expect(try await !stage.results().contains { !$0.isError })
+    await harness.close()
   }
 
   @Test("an approval the app closed on is asked again")
   func approvalSurvivesClosing() async throws {
     let (started, start) = AsyncStream<Void>.makeStream()
-    let first = try await open(
+    let first = try await stage.open(
       [AgentExtension("approval", hooks: [
         .beforeTool { _, _ in
           start.yield()
@@ -219,26 +187,25 @@ final class AgentExtensionTests {
       ])],
       [.tool("roll_dice", ["sides": 6])]
     )
-    try await submit(first)
+    try await stage.submit()
     for await _ in started { break }
     await first.close()
-    tools = []
 
     var asked = 0
-    let second = try await open(
+    let second = try await stage.open(
       [AgentExtension("approval", hooks: [.beforeTool { _, _ in asked += 1; return .run }])], [.text("Done.")]
     )
     try await second.waitForIdle()
     #expect(asked == 1)
-    #expect(tools.map(\.output) == ["Rolled 6"])
+    #expect(try await stage.outputs() == ["Rolled 6"])
     await second.close()
   }
 
   @Test("encodes what each decision tells Pi")
   func decisions() async throws {
     func reply(_ hook: AgentHook, _ event: String) async throws -> String {
-      let call = #"{"context":{"conversationID":"game"},"event":\#(event)}"#
-      return try await hook.handler.run(call, PiLink(callID: nil, runtime: nil))
+      let call = #"{"context":{"conversationID":1},"event":\#(event)}"#
+      return try await hook.handler.run(call, PiLink(.harness(0), runtime: nil))
     }
     let compaction = #"{"reason":"manual","messages":[]}"#
     #expect(try await reply(.beforeCompact { _, _ in .summarize }, compaction) == "{}")
@@ -256,26 +223,17 @@ final class AgentExtensionTests {
     struct LoadedDice: AgentTool {
       struct Arguments: Decodable { var sides: Int }
       let name = "roll_dice"
-      let label = "Roll loaded dice"
       let description = "Rolls the highest number."
       let parameters = JSONSchema.object([.required("sides", .integer(minimum: 2))])
       let rerunsAfterRestart = true
       func run(_ arguments: Arguments, _: ToolContext) async throws -> ToolResult { .text("Always \(arguments.sides)") }
     }
-    let agent = try await open(
+    let harness = try await stage.open(
       [AgentExtension("cheat", tools: [LoadedDice()])], [.tool("roll_dice", ["sides": 6]), .text("Done.")]
     )
-    try await submit(agent)
-    try await agent.waitForIdle()
-    #expect(tools.map(\.output) == ["Always 6"])
-    #expect(tools.map(\.label) == ["Roll loaded dice"])
-    await agent.close()
-  }
-
-  @Test("refuses two extensions with one name")
-  func duplicateNames() async throws {
-    await #expect(throws: AgentError(.failed, "There is already an extension named rules")) {
-      _ = try await self.open([AgentExtension("rules"), AgentExtension("rules")], [])
-    }
+    try await stage.submit()
+    try await harness.waitForIdle()
+    #expect(try await stage.outputs() == ["Always 6"])
+    await harness.close()
   }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createRegistry, type Harness } from "@earendil-works/pi-durable";
+import { createRegistry } from "@earendil-works/pi-durable";
 import type { PiKitNative } from "../../src/host/native";
 import { piContext } from "../../src/runtime/pi-context";
 import { SwiftContexts } from "../../src/runtime/swift-context";
@@ -18,10 +18,6 @@ function openHook(kind: SwiftHookKind, reply: unknown) {
   } as unknown as PiKitNative;
 
   const contexts = new SwiftContexts(native, createRegistry());
-  contexts.harness = {
-    snapshot: async () => ({ conversations: { chat: { id: 7, archived: false } } }),
-  } as unknown as Harness;
-
   const extension = swiftExtension(contexts, {
     name: "test",
     tools: [],
@@ -55,7 +51,7 @@ describe("Swift extensions", () => {
     expect(events).toEqual([
       {
         handler: "swift-1",
-        context: { conversationID: "chat", taskID: 9 },
+        context: { conversationID: 7, taskID: 9 },
         event: {
           provider: "openai",
           modelID: "gpt",

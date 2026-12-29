@@ -9,9 +9,9 @@ struct ShoppingItem: Codable, Equatable, Identifiable, Sendable {
 }
 
 extension AgentDocument where Value == [ShoppingItem] {
-  /// The list lives in the agent's database, so the tools, the extensions and
+  /// The list lives in the harness's storage, so the tools, the extensions and
   /// the views all read and change the same one.
-  static var shoppingList: Self { AgentDocument("shopping_list", in: .agent, initial: []) }
+  static var shoppingList: Self { AgentDocument("shopping_list", in: .harness, initial: []) }
 }
 
 // MARK: - Tools
@@ -22,7 +22,6 @@ struct AddItems: AgentTool {
   struct Arguments: Decodable { var items: [String] }
 
   let name = "add_items"
-  let label = "Add items"
   let description = "Adds items to the shopping list."
   let parameters = JSONSchema.object([
     .required("items", .array(
@@ -45,7 +44,6 @@ struct RemoveItems: AgentTool {
   struct Arguments: Decodable { var items: [String] }
 
   let name = "remove_items"
-  let label = "Remove items"
   let description = "Removes items from the shopping list."
   let parameters = JSONSchema.object([
     .required("items", .array(

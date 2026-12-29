@@ -61,7 +61,7 @@ final class ScriptHost {
         }
 
         guard let promise = object.invokeMethod(method, withArguments: [argument]), promise.isObject else {
-          finish(id, .failure(AgentError(.failed, "The agent has no \(method)")))
+          finish(id, .failure(AgentError(.failed, "PiKit has no \(method)")))
           return
         }
 
@@ -70,6 +70,14 @@ final class ScriptHost {
     } onCancel: {
       Task { @MainActor in self.finish(id, .failure(CancellationError())) }
     }
+  }
+
+  /// Calls a method that takes a string and returns one.
+  func run(_ object: JSValue, _ method: String, _ argument: String) throws -> String {
+    guard !isClosed, let answer = object.invokeMethod(method, withArguments: [argument]), answer.isString else {
+      throw AgentError(.failed, "PiKit did not answer")
+    }
+    return answer.toString()
   }
 
   /// Calls a method that takes a string, and does not wait for it.

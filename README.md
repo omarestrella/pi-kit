@@ -1,6 +1,6 @@
 # PiKit
 
-PiKit runs [Pi](https://github.com/earendil-works/pi), the coding agent, inside an iOS or macOS app. Pi's own loop, storage and model providers run in JavaScriptCore; everything your app adds is Swift. It depends on no other Swift package.
+PiKit runs [Pi](https://github.com/earendil-works/pi), the coding agent, inside an iOS or macOS app. It gives Swift the pieces of [Pi's durable harness](https://github.com/earendil-works/pi/tree/main/packages/durable) under Pi's own names, and you make your agent from them. Pi's loop, storage and model providers run in JavaScriptCore; everything your app adds is Swift. It depends on no other Swift package.
 
 ## Install
 
@@ -25,8 +25,9 @@ npm install
 **Play the Sample** runs a scripted conversation. **Choose a Model** takes an Anthropic, OpenAI or OpenRouter API key, and then you can ask for anything.
 
 - `ShoppingTools.swift` has the two tools, which add and remove items.
-- `ShoppingExtensions.swift` has the extensions. One puts the list in the prompt, one asks before items are removed, and one limits the list to ten items. The puzzle piece in the toolbar turns the last two on and off.
-- `ShoppingAgent.swift` opens the agent with them and follows its transcript.
+- `ShoppingExtensions.swift` has the extensions. One has the tools and the prompt, one asks before items are removed, and one limits the list to ten items. The puzzle piece in the toolbar turns the last two on and off.
+- `ShoppingAgent.swift` makes the agent: it opens the harness, and follows the list and the conversation.
+- `Turn.swift` turns the conversation's entries into what the panel shows.
 
 ## Use
 
@@ -37,7 +38,6 @@ struct RollDice: AgentTool {
   struct Arguments: Decodable { var sides: Int }
 
   let name = "roll_dice"
-  let label = "Roll dice"
   let description = "Rolls a dice and returns the number."
   let parameters = JSONSchema.object([.required("sides", .integer(minimum: 2))])
   let rerunsAfterRestart = true
@@ -47,26 +47,36 @@ struct RollDice: AgentTool {
   }
 }
 
-let agent = try await PiAgent(
-  .init(folder: project, storage: storage, instructions: "You help people play.", tools: [RollDice()]),
-  credentials: keychain,
-  events: .init(transcript: { update in show(update) })
-)
+let pi = try PiRuntime()
+let models = try Models(credentials: keychain, in: pi)
 
-try await agent.watch(conversationID: "game")
-_ = try await agent.submit(AgentPrompt(
-  conversationID: "game", requestID: UUID().uuidString, text: "Roll for me",
-  provider: "anthropic", modelID: modelID, reasoning: "medium"
+let registry = try Registry(in: pi)
+try registry.install(.fileTools)
+try registry.install(AgentExtension(
+  "game",
+  tools: [RollDice()],
+  sections: [.init("identity", isTagged: false) { _ in "You help people play." }]
 ))
+
+let harness = try await Harness.open(
+  SQLiteStorage(database), models: models, registry: registry, environment: FolderEnvironment(folder)
+)
+try harness.resume()
+
+let conversation = try await harness.createConversation(.init(
+  model: .init(provider: "anthropic", id: modelID), reasoning: "medium"
+))
+let submission = try await conversation.submit(.input("Roll for me"))
+print(try await submission.wait().text ?? "No answer")
 ```
 
-- **Folder.** The agent reads and edits the files in `folder`, and nothing outside it. `hiddenNames` keeps files from it, and `readOnlyFolder` gives it files that are not on disk, such as skills.
-- **Tools.** PiKit checks each call against `parameters` before your code runs. Stopping the agent cancels the tool's task. The tools for the files in `folder` are built in; `hasFileTools: false` leaves them out.
-- **Storage.** Conversations live in an SQLite database in `storage`. Unfinished work resumes when the app opens it again. With `resumesWork: false` it waits for `resume()`, or for a call that gives the agent something to do, such as a prompt. Conversations can still be read.
-- **Models.** `providers` says where models come from, `AgentCredentials` supplies their API keys or sign-ins, and `PiAgent.models(providers:credentials:)` lists what they can use. See [Model providers](#model-providers).
-- **Tests.** Pass `scripted:` to replace the model with fixed turns.
+- **`PiRuntime`** is the JavaScriptCore context. One is enough for an app.
+- **`Models`** are what some providers offer. `AgentCredentials` supplies their API keys or sign-ins, and `available()` lists the models that are ready to use, with the reasoning levels they accept. `Models.scripted` replaces them with fixed turns in tests.
+- **`Registry`** has the harness's extensions, which can be installed and uninstalled while it is open. The model has only the tools and the prompt you install. `.fileTools` has the tools that read and edit files, and `.toolSearch` the one that finds deferred tools.
+- **`Harness`** runs conversations and saves each step in `SQLiteStorage`. After it opens, unfinished work waits for `resume()`, or for a call that gives it something to do. Everything can be read meanwhile.
+- **`FolderEnvironment`** is the folder the file tools work in, and nothing outside it. `hiddenNames` keeps files from the model, and `readOnlyFolder` gives it files that are not on disk, such as skills.
 
-`keychain` is a class of yours that keeps the credentials. `PiAgent.models(credentials:)` then lists the models it has a key for, with the `modelID` and `reasoning` levels a prompt takes:
+`keychain` is a class of yours that keeps the credentials:
 
 ```swift
 final class Keychain: AgentCredentials {
@@ -81,6 +91,32 @@ final class Keychain: AgentCredentials {
 }
 ```
 
+## Conversations
+
+Keep a conversation's `id` to get it back with `harness.conversation(_:)`. `harness.root()` is one that every storage has.
+
+`submit` takes a draft:
+
+- `.input` is something to answer. `whenBusy` says whether it runs after the current work, joins it, or is refused. An `entry` gives it a kind and data of your own in the history.
+- `.write` adds an entry of your own, which starts no work.
+- `.continue` goes on with work that failed or was stopped.
+
+A `requestID` makes it safe to submit the same thing twice. The `Submission` you get back waits for the answer, or withdraws what is still queued. `abort()` stops the conversation.
+
+`watch()` gives a `ConversationView` now and after each change:
+
+```swift
+for try await view in conversation.watch() {
+  history = view.entries       // what is saved
+  current = view.live          // the run, the answer so far, and tools that run
+  waiting = view.inbox         // submissions that wait for the current work
+}
+```
+
+Entries hold pi-ai's messages, and what they look like is up to your app. The view starts with the newest entries, and `entries(to: view.before)` reads the ones before. When a run fails, `view.live.runFailure` says why.
+
+Conversations can also be forked, reset and compacted. `ConversationSettings` chooses the model, tools, extensions and instructions of one conversation, and `AgentSettings` sets retries, compaction and queues for all of them.
+
 ## Model providers
 
 Pi's own OpenAI, Anthropic and OpenRouter providers are there from the start. They take an API key and know their models. Describe any other service that has one of their APIs:
@@ -93,13 +129,12 @@ let ollama = ModelProvider(
   [.init(id: "gpt-oss:20b", name: "GPT-OSS 20B", contextWindow: 131_072, maxOutputTokens: 32_000)]
 }
 
-PiAgent.Configuration(folder: project, storage: storage, instructions: "…", providers: [ollama, .anthropic])
+let models = try Models([ollama, .anthropic], credentials: keychain, in: pi)
 ```
 
 - The closure returns the models the service has now. PiKit asks it whenever it needs them, so the list can change.
 - For a service people sign in to, save an `oauth` credential. When it is about to expire, PiKit calls `refreshCredential(for:)`, and your app does the refresh.
 - `compat` on a model says what sets the service apart from others with its API, in [pi-ai's format](https://github.com/earendil-works/pi/tree/main/packages/ai#openai-compatibility-settings).
-- A failed request is an `error` row in the transcript, with the `provider` and what it said. Its `code` is `missingCredentials` when the provider has to be connected again.
 
 ## Extensions
 
@@ -115,7 +150,7 @@ let houseRules = AgentExtension(
       guard call.name == "delete" else { return .run }
       return await askPerson(call) ? .run : .block("The person said no")
     },
-    .onRunEnd { end, context in notify(end.answer ?? "The agent stopped") },
+    .onRunEnd { end, context in notify(end.answer ?? "The run stopped") },
   ],
   wrappers: [
     .tool("roll_dice") { call, context, base in
@@ -128,7 +163,7 @@ let houseRules = AgentExtension(
 )
 ```
 
-Pass it in the configuration's `extensions`, or add it to an open agent with `install`. Each function gets a context: what it can read, remember and start from where it runs.
+Install it in the registry. Installing another of the same name replaces it. Each function gets a context: what it can read, remember and start from where it runs.
 
 | Hook                    | When                                    | What it can do                                                  |
 | ----------------------- | --------------------------------------- | --------------------------------------------------------------- |
@@ -144,6 +179,8 @@ Pass it in the configuration's `extensions`, or add it to an open agent with `in
 | `beforeCompact`         | Before older messages become a summary  | Write the summary, or decline                                   |
 
 These are [Pi's hooks](https://github.com/earendil-works/pi/tree/main/packages/durable#hooks) under their own names.
+
+PiKit checks each tool call against the tool's `parameters` before your code runs. Stopping the conversation cancels the Swift task of its tools.
 
 ## Work that outlives the app
 
@@ -161,26 +198,22 @@ func run(_ order: Order, _ context: ToolContext) async throws -> ToolResult {
 }
 
 // When the person decides:
-try await agent.send(OrderTool.approval, true, key: "order", to: taskID)
+try await harness.send(OrderTool.approval, true, key: "order", to: taskID)
 ```
 
 An `AgentTask` is work of your own that Pi saves after each step. Tools, hooks, other tasks and the app start one with `start` or `request`, and wait for it with `outcome(of:)` or `.wait(.tasks([…]))`. A step the app closed on runs again.
 
-An `AgentDocument` is a value in the agent's database, for the whole agent, one conversation or one task. `update` changes one, `commit` changes several and starts tasks or sends prompts with them, and `PiAgent.values(of:)` follows one, such as for a view.
+An `AgentDocument` is a value in the storage, for the whole harness, one conversation or one task. `update` changes one, `commit` changes several and starts tasks, creates conversations or submits prompts with them, and `harness.values(of:)` follows one, such as for a view.
 
 Inside a tool or task, `context.conversation(_:)` opens a conversation with a second agent.
 
-## The rest of the agent
-
-`PiAgent` also forks, resets and compacts conversations, continues a failed run, reads their history and usage, and lists live tasks. `ConversationSettings` chooses the tools, extensions and instructions of one conversation. `AgentSettings` sets retries, compaction and queues for all of them.
-
-These parts of Pi have no Swift side: code mode and tool namespaces, telemetry, other storage, observers of the task graph, and migrations of tasks and documents.
+These parts of Pi have no Swift side: code mode and tool namespaces, telemetry, other storage and environments, observers of the task graph, and migrations of tasks and documents.
 
 ## How it runs
 
 JavaScriptCore has the JavaScript language but no web platform, so PiKit brings the part Pi uses. `src/platform/` has `fetch`, streams, URLs, abort signals and text encoding, on top of a few Swift functions in `ScriptHost.swift` for requests, timers, random numbers and logs. It is only what Pi and its model clients need: `fetch` sends text, and there are no uploads. When an update to Pi needs more, add it there.
 
-Requests keep no cookies or cache. Conversations go through `AgentDatabase.swift`.
+Requests keep no cookies or cache. The storage goes through `AgentDatabase.swift`.
 
 ## Working on it
 

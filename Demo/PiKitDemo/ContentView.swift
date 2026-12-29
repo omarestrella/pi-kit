@@ -65,7 +65,7 @@ struct ShoppingListView: View {
     .scrollDismissesKeyboard(.immediately)
     .animation(.snappy, value: shopping.list)
     .overlay {
-      if shopping.list.isEmpty, !shopping.status.busy, shopping.model != .sample {
+      if shopping.list.isEmpty, !shopping.isBusy, shopping.model != .sample {
         // MARK: Suggestions
         // It covers the list, so it scrolls itself, which also dismisses the keyboard.
         ScrollView {

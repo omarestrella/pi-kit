@@ -72,7 +72,7 @@ struct ModelView: View {
       // Waits until the person stops typing.
       try await Task.sleep(for: .milliseconds(300))
       shopping.keys.save(key: connection.key, for: connection.provider)
-      let available = try await PiAgent.models(credentials: shopping.keys)
+      let available = try await shopping.availableModels()
       models = available.filter { $0.provider == connection.provider && $0.isOffered }.map(ModelChoice.init)
       selection = models.first { $0 == ModelChoice.saved }
     } catch is CancellationError {

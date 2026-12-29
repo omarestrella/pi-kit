@@ -9,8 +9,8 @@ import Foundation
 ///       [.init(id: "gpt-oss:20b", name: "GPT-OSS 20B", contextWindow: 131_072, maxOutputTokens: 32_000)]
 ///     }
 ///
-/// `AgentCredentials` keeps its key or sign-in under `id`, and a prompt names
-/// the provider with it.
+/// `AgentCredentials` keeps its key or sign-in under `id`, and a conversation's
+/// settings name the provider with it.
 public struct ModelProvider: Sendable {
   /// The request format of a provider the app describes.
   public enum API: String, Encodable, Sendable {
@@ -47,7 +47,7 @@ public struct ModelProvider: Sendable {
     /// In tokens. The agent shortens a conversation that comes near it.
     public var contextWindow: Int
     public var maxOutputTokens: Int
-    /// For `PiAgent.usage`. Without it, requests count as free.
+    /// For `Harness.usage()`. Without it, requests count as free.
     public var cost: Cost?
     /// What sets the service apart from others with its API, in the
     /// [`compat` format of pi-ai](https://github.com/earendil-works/pi/tree/main/packages/ai#openai-compatibility-settings).

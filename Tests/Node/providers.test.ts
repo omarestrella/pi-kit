@@ -2,7 +2,7 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { modelCatalog } from "../../src/models/catalog";
 import { vaultCredentialStore } from "../../src/models/credentials";
-import { isConnected, providerModels, type ProviderHost } from "../../src/models/providers";
+import { providerModels, type ProviderHost } from "../../src/models/providers";
 import type { SwiftCustomProvider, SwiftModel, SwiftProvider } from "../../src/wire";
 
 const gateway: SwiftCustomProvider = {
@@ -159,8 +159,6 @@ describe("a provider the app describes", () => {
       needsCredential: false,
     };
 
-    expect(isConnected([local], "local", undefined)).toBe(true);
-    expect(isConnected([gateway], "gateway", undefined)).toBe(false);
     expect(await app({}).catalog([local])).toHaveLength(1);
     expect((await turn(app({}), local)).request.url).toContain("/chat/completions");
   });
@@ -180,7 +178,7 @@ describe("a provider the app describes", () => {
       messages: [{ role: "user", content: "Hello", timestamp: 1 }],
     } as never);
 
-    // transcript-rows.ts reads this text.
+    // Apps read this text to offer connecting again.
     expect(message.errorMessage).toContain("Provider is not configured: gateway");
   });
 });

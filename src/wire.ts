@@ -1,8 +1,10 @@
 /**
- * The JSON PiKit's JavaScript and Swift exchange. `Transcript.swift`,
- * `AgentTool.swift`, `AgentExtension.swift` and `PiAgent.swift` hold the other side, so change them together.
+ * The JSON PiKit's JavaScript and Swift exchange. The Swift types with these names, less the
+ * `Swift` in front, hold the other side, so change them together.
  */
-import type { JsonValue } from "./runtime/documents";
+import type { JsonObject } from "@earendil-works/pi-durable";
+
+export type JsonValue = JsonObject[string];
 
 /** A tool the app defined in Swift. `handler` and `cancel` name Swift functions, as in all of these. */
 export type SwiftTool = {
@@ -10,8 +12,6 @@ export type SwiftTool = {
   /** Cleans up after a call that was stopped while it was parked. */
   cancel: string;
   name: string;
-  /** What the transcript calls it. */
-  label: string;
   description: string;
   /** The arguments as JSON Schema. */
   parameters: Record<string, unknown>;
@@ -94,13 +94,16 @@ export type SwiftOutcome =
 export type SwiftExtension = {
   name: string;
   tools: SwiftTool[];
-  sections: { name: string; handler: string }[];
+  sections: { name: string; handler: string; isTagged: boolean }[];
   hooks: { kind: SwiftHookKind; handler: string }[];
   wraps: SwiftWrap[];
   tasks: SwiftTask[];
 };
 
-/** A value the app keeps in the agent's database. */
+/** An extension PiKit brings. */
+export type PiKitExtension = { builtIn: "files" | "tool-search" };
+
+/** A value the app keeps in the harness's database. */
 export type SwiftDocument = {
   name: string;
   scope: "session" | "conversation" | "task";
@@ -131,7 +134,7 @@ export type SwiftConversationSettings = {
   compaction?: SwiftCompaction;
 };
 
-/** How every conversation runs. What is absent is PiKit's default. */
+/** How every conversation of a harness runs. What is absent is Pi's default. */
 export type SwiftSettings = {
   retry?: {
     enabled?: boolean;
@@ -150,12 +153,49 @@ export type SwiftSettings = {
   followUpMode?: "all" | "one-at-a-time";
   afterFailedRun?: "keep" | "continue" | "withdraw";
   restartLimit?: number;
+  progress?: { partialIntervalMs?: number; outputIntervalMs?: number; persistWithinMs?: number };
+  contextRetentionMs?: number;
+  documentRetentionMs?: number;
+};
+
+/** Something handed to a conversation. */
+export type SwiftSubmission = { requestID?: string } & (
+  | {
+      type: "input";
+      content: Content[];
+      whenBusy: "followUp" | "steer" | "reject";
+      whenIdle?: "reject";
+      onAbort?: "keep";
+      /** What the prompt is in the history, instead of `pi.user`. */
+      entry?: { kind: string; data?: JsonValue };
+    }
+  /** An entry of the app's own. With `text`, the model reads it as a message. */
+  | { type: "write"; kind: string; data?: JsonValue; text?: string }
+  | { type: "continue" }
+);
+
+/** One committed entry. The data of images is left out, since it is large and rarely needed. */
+export type SwiftEntry = {
+  id: number;
+  kind: string;
+  data?: unknown;
+  messages: unknown[];
+  taskID?: number;
+};
+
+/** What changed in a watched conversation. */
+export type SwiftViewChange = {
+  /** The entries that are new since the last change, oldest first. */
+  entries: SwiftEntry[];
+  /** With the first change: the entry before its first one, when there is one. */
+  before?: number;
+  live: unknown;
+  inbox: unknown[];
 };
 
 /** How a prompt ended: with an answer, or with the reason there is none. */
 export type SwiftSettlement = { reason: string; answer?: string; detail?: string };
 
-/** The tools PiKit brings. `files` is read, write, edit, ls, find, grep and delete. */
 /** The request format a provider the app describes understands. */
 export type ProviderApi = "openai-responses" | "openai-completions" | "anthropic-messages";
 
@@ -187,63 +227,4 @@ export type SwiftModel = {
   cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
   /** pi-ai's `compat` for the provider's API. */
   compat?: { [key: string]: JsonValue };
-};
-
-/** One transcript row as the app renders it. */
-export type TranscriptRow =
-  | {
-      kind: "user";
-      id: string;
-      requestId: string;
-      text: string;
-      /** Waiting for the current run to finish. */
-      queued: boolean;
-      /** Set while queued, so the person can withdraw it. */
-      submissionId?: number;
-      time?: number;
-    }
-  | {
-      kind: "assistant";
-      id: string;
-      text: string;
-      /** The model's reasoning summary for this message, when it produced one. */
-      reasoning?: string;
-      streaming: boolean;
-      time?: number;
-    }
-  | {
-      kind: "tool";
-      id: string;
-      name: string;
-      label: string;
-      subject?: string;
-      status: "queued" | "running" | "done" | "failed" | "stopped";
-      output?: string;
-      /** What a Swift tool returned for the transcript. */
-      details?: JsonValue;
-      time?: number;
-    }
-  | {
-      kind: "error";
-      id: string;
-      text: string;
-      /** The provider that refused the request, when one did. */
-      provider?: string;
-      code?: "missing_credentials";
-    }
-  /** An entry the app wrote itself. */
-  | { kind: "entry"; id: string; entryKind: string; data?: JsonValue };
-
-export type AgentStatus = { busy: boolean; activity?: string };
-
-/** A change to a watched conversation's transcript. */
-export type TranscriptUpdate = {
-  conversationId: string;
-  /** A reset replaces every row; otherwise rows upsert by id and removed ids are deleted. */
-  reset: boolean;
-  rows: TranscriptRow[];
-  /** Where a row new to this update goes: after the named row, or first when null. */
-  after: Record<string, string | null>;
-  removed: string[];
-  status: AgentStatus;
 };

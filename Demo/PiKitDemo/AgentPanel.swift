@@ -8,14 +8,15 @@ struct AgentPanel: View {
   let chooseModel: () -> Void
 
   var body: some View {
+    let turn = Turn(shopping.view)
     VStack(spacing: 10) {
-      if !shopping.latestTurn.isEmpty {
+      if turn.request != nil {
         // MARK: Latest turn
         VStack(alignment: .leading, spacing: 14) {
           // A long answer scrolls, and a short one takes only the room it needs.
           ViewThatFits(in: .vertical) {
-            TurnView()
-            ScrollView { TurnView() }
+            TurnView(turn: turn)
+            ScrollView { TurnView(turn: turn) }
           }
           .frame(maxHeight: 280)
           .fixedSize(horizontal: false, vertical: true)
@@ -50,7 +51,7 @@ struct AgentPanel: View {
           TextField("Add, remove or plan a meal", text: $text)
             .textFieldStyle(.plain)
             .onSubmit(send)
-          if shopping.status.busy {
+          if shopping.isBusy {
             Button("Stop", systemImage: "stop.fill") { Task { await shopping.stop() } }
           } else {
             Button("Send", systemImage: "arrow.up", action: send)
@@ -63,7 +64,7 @@ struct AgentPanel: View {
         .padding(.leading, 18)
         .padding([.vertical, .trailing], 8)
         .glassEffect(.regular.interactive(), in: .capsule)
-      } else if !shopping.status.busy {
+      } else if !shopping.isBusy {
         // MARK: After the sample
         Button(action: chooseModel) {
           Text("Choose a Model to Go On").font(.headline).frame(maxWidth: .infinity)
@@ -75,8 +76,7 @@ struct AgentPanel: View {
     .padding(.horizontal, 16)
     .padding(.bottom, 8)
     .frame(maxWidth: 560)
-    .animation(.snappy, value: shopping.rows)
-    .animation(.snappy, value: shopping.status)
+    .animation(.snappy, value: turn)
     .animation(.snappy, value: shopping.questions.count)
   }
 
@@ -88,18 +88,41 @@ struct AgentPanel: View {
   }
 }
 
-// MARK: - The transcript
+// MARK: - The turn
 
 private struct TurnView: View {
   @Environment(ShoppingAgent.self) private var shopping
+  let turn: Turn
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      ForEach(shopping.latestTurn) { TranscriptRowView(row: $0) }
-      if shopping.status.busy, shopping.questions.isEmpty {
+      if let request = turn.request {
+        Text(request)
+          .font(.subheadline)
+          .foregroundStyle(.secondary)
+      }
+      ForEach(turn.steps.indices, id: \.self) { index in
+        switch turn.steps[index] {
+        case .answer(let text):
+          Text(LocalizedStringKey(text))
+        case .toolCall(let name, let output, let isError):
+          ToolCallView(name: name, output: output, isError: isError)
+        }
+      }
+      if let failure = turn.failure {
+        VStack(alignment: .leading, spacing: 2) {
+          Label("The model couldn’t answer", systemImage: "exclamationmark.triangle.fill")
+            .font(.headline)
+            .symbolRenderingMode(.multicolor)
+          Text(providerMessage(in: failure))
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+        }
+      }
+      if let activity = turn.activity, shopping.questions.isEmpty {
         HStack(spacing: 10) {
           ProgressView().controlSize(.small).frame(width: 22)
-          Text(shopping.status.activity ?? "Working")
+          Text(activity)
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
@@ -107,49 +130,26 @@ private struct TurnView: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
-}
 
-struct TranscriptRowView: View {
-  let row: TranscriptRow
-
-  var body: some View {
-    switch row {
-    case .user(let message):
-      Text(message.text)
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-    case .assistant(let message):
-      if !message.text.isEmpty {
-        Text(LocalizedStringKey(message.text))
-      }
-    case .tool(let call):
-      // The activity line covers a call that still runs.
-      if ![.queued, .running].contains(call.status) {
-        ToolCallView(call: call)
-      }
-    case .error(let failure):
-      VStack(alignment: .leading, spacing: 2) {
-        Label("The model couldn’t answer", systemImage: "exclamationmark.triangle.fill")
-          .font(.headline)
-          .symbolRenderingMode(.multicolor)
-        Text(failure.reason)
-          .font(.subheadline)
-          .foregroundStyle(.secondary)
-      }
-    case .entry:
-      // The demo adds no entries of its own.
-      EmptyView()
-    }
+  /// The provider's own words. Some come as JSON after the status code.
+  private func providerMessage(in failure: String) -> String {
+    guard let start = failure.firstIndex(of: "{"),
+          let body = try? JSONDecoder().decode(JSONValue.self, from: Data(failure[start...].utf8)),
+          let message = body.objectValue?["error"]?.objectValue?["message"]?.stringValue
+    else { return failure }
+    return message
   }
 }
 
 /// One line for each tool call: what it did, or why an extension blocked it.
 private struct ToolCallView: View {
-  let call: TranscriptRow.Tool
+  let name: String
+  let output: String
+  let isError: Bool
 
   private var icon: (name: String, color: Color) {
-    switch (call.status, call.name) {
-    case (.failed, _), (.stopped, _): ("hand.raised.circle.fill", .orange)
+    switch (isError, name) {
+    case (true, _): ("hand.raised.circle.fill", .orange)
     case (_, "remove_items"): ("minus.circle.fill", .red)
     default: ("plus.circle.fill", .green)
     }
@@ -160,19 +160,8 @@ private struct ToolCallView: View {
       Image(systemName: icon.name)
         .foregroundStyle(icon.color)
         .frame(width: 22)
-      Text(call.output?.replacing("Tool call blocked: ", with: "") ?? call.label)
+      Text(output.replacing("Tool call blocked: ", with: ""))
     }
     .font(.subheadline)
-  }
-}
-
-private extension TranscriptRow.Failure {
-  /// The provider's own words. Some come as JSON after the status code.
-  var reason: String {
-    guard let start = text.firstIndex(of: "{"),
-          let body = try? JSONDecoder().decode(JSONValue.self, from: Data(text[start...].utf8)),
-          let message = body.objectValue?["error"]?.objectValue?["message"]?.stringValue
-    else { return text }
-    return message
   }
 }

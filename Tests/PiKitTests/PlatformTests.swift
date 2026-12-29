@@ -4,13 +4,6 @@ import Network
 import Testing
 @testable import PiKit
 
-@MainActor
-private final class NoCredentials: AgentCredentials {
-  func credential(for _: String) -> String? { nil }
-  func saveCredential(_: String?, for _: String) {}
-  func refreshCredential(for _: String) async throws -> String { "" }
-}
-
 /// Answers every connection with what `answer` makes of the request's text.
 /// Give small answers a content type: without one, `URLSession` waits for more
 /// bytes to guess it from.
@@ -74,15 +67,10 @@ struct PlatformTests {
   private final class Logs { var lines: [String] = [] }
 
   private let logs = Logs()
-  private let runtime: AgentRuntime
+  private let runtime: PiRuntime
 
   init() throws {
-    let scratch = FileManager.default.temporaryDirectory
-      .appendingPathComponent("pi-kit-platform-\(UUID().uuidString)", isDirectory: true)
-    runtime = try AgentRuntime(
-      folder: scratch, storage: scratch, credentials: NoCredentials(),
-      events: .init(log: { [logs] in logs.lines.append($0) })
-    )
+    runtime = try PiRuntime { [logs] in logs.lines.append($0) }
   }
 
   /// The JSON of what the body of an async function returns.

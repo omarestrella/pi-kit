@@ -2,16 +2,30 @@ import Foundation
 
 /// A named group of tools, prompt sections, hooks, wrappers and tasks, written in Swift.
 ///
-/// Extensions apply in the order the configuration lists them. A tool replaces
-/// an earlier one of the same name.
+/// Install it in a `Registry`. Extensions apply in the order they were
+/// installed, and a tool replaces an earlier one of the same name.
 public struct AgentExtension {
-  /// Names it in logs and in `ConversationSettings`. Each extension of an agent has its own.
+  /// Names it in logs and in `ConversationSettings`. Each extension of a registry has its own.
   public var name: String
   public var tools: [any AgentTool]
   public var sections: [Section]
   public var hooks: [AgentHook]
   public var wrappers: [AgentWrapper]
   public var tasks: [any AgentTask]
+  /// Set for one that PiKit has in JavaScript, which has nothing else.
+  private var builtIn: String?
+
+  /// `read`, `write`, `edit`, `ls`, `find`, `grep` and `delete`, which work in
+  /// the harness's environment. Its name is `files`.
+  public static let fileTools = AgentExtension(builtIn: "files")
+
+  /// `tool_search`, with which the model finds deferred tools. Its name is `tool-search`.
+  public static let toolSearch = AgentExtension(builtIn: "tool-search")
+
+  private init(builtIn: String) {
+    self.init(builtIn)
+    self.builtIn = builtIn
+  }
 
   public init(
     _ name: String, tools: [any AgentTool] = [], sections: [Section] = [], hooks: [AgentHook] = [],
@@ -30,12 +44,15 @@ public struct AgentExtension {
   /// always changes, such as the time.
   public struct Section {
     let name: String
+    let isTagged: Bool
     let handler: AgentHandler
 
-    /// `name` is lowercase letters, digits, `_` and `-`; the model sees the
-    /// text inside a tag of that name. Return `nil` to leave the section out.
-    public init(_ name: String, text: @escaping @MainActor (AgentContext) async throws -> String?) {
+    /// `name` is lowercase letters, digits, `_` and `-`. The model sees the
+    /// text inside a tag of that name, unless `isTagged` is off. Return `nil`
+    /// to leave the section out.
+    public init(_ name: String, isTagged: Bool = true, text: @escaping @MainActor (AgentContext) async throws -> String?) {
       self.name = name
+      self.isTagged = isTagged
       handler = AgentHandler { (_: JSONValue, context: AgentContext) in try await text(context) }
     }
   }
@@ -355,18 +372,23 @@ public extension AgentHook {
 // MARK: - The bridge
 
 extension AgentExtension {
-  /// Describes the extension to JavaScript, which calls its functions by the ids `functions` gives them.
+  /// Describes the extension to JavaScript, which calls its functions by the ids `add` gives them.
   @MainActor
-  func definition(_ functions: SwiftFunctions) throws -> [String: Any] {
-    [
-      "name": name,
-      "tools": try tools.map { try $0.definition(functions) },
-      "sections": sections.map { ["name": $0.name, "handler": functions.add($0.handler)] },
-      "hooks": hooks.map { ["kind": $0.kind.rawValue, "handler": functions.add($0.handler)] },
-      "wraps": wrappers.map {
-        ["kind": $0.kind.rawValue, "target": $0.target, "handler": functions.add($0.handler)]
-      },
-      "tasks": tasks.map { $0.definition(functions) },
+  func definition(_ add: (AgentHandler) -> String) throws -> JSONValue {
+    if let builtIn {
+      return ["builtIn": .string(builtIn)]
+    }
+    return [
+      "name": .string(name),
+      "tools": .array(try tools.map { try $0.definition(add) }),
+      "sections": .array(sections.map {
+        ["name": .string($0.name), "isTagged": .bool($0.isTagged), "handler": .string(add($0.handler))]
+      }),
+      "hooks": .array(hooks.map { ["kind": .string($0.kind.rawValue), "handler": .string(add($0.handler))] }),
+      "wraps": .array(wrappers.map {
+        ["kind": .string($0.kind.rawValue), "target": .string($0.target), "handler": .string(add($0.handler))]
+      }),
+      "tasks": .array(tasks.map { $0.definition(add) }),
     ]
   }
 }

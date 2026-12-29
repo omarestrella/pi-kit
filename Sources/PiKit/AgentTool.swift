@@ -8,8 +8,6 @@ public protocol AgentTool {
   associatedtype Arguments: Decodable
 
   var name: String { get }
-  /// What the transcript calls it, such as "Take a photo".
-  var label: String { get }
   var description: String { get }
   var parameters: JSONSchema { get }
   /// Whether to run the tool again when the app quit during a call. Without
@@ -104,7 +102,7 @@ public struct ToolResult: Codable, Sendable {
   /// What the model reads.
   public var content: [AgentContent]
   public var isError: Bool
-  /// For the transcript. The model never sees it.
+  /// For the app, in the conversation's history. The model never sees it.
   public var details: JSONValue?
   /// Ends the run without asking the model again.
   public var endsRun: Bool
@@ -177,35 +175,36 @@ public struct ToolResult: Codable, Sendable {
 
 extension AgentTool {
   @MainActor
-  func definition(_ functions: SwiftFunctions) throws -> [String: Any] {
-    var definition: [String: Any] = [
-      "name": name, "label": label, "description": description,
-      "parameters": try JSONSerialization.jsonObject(with: Data(parameters.json.utf8)),
-      "rerunsAfterRestart": rerunsAfterRestart, "runsAlone": runsAlone, "isDeferred": isDeferred,
-      "callers": callers.map(\.rawValue).sorted(),
-      "handler": functions.add(AgentHandler { (arguments: JSONValue, context: ToolContext) -> ToolResult in
+  func definition(_ add: (AgentHandler) -> String) throws -> JSONValue {
+    var definition: [String: JSONValue] = [
+      "name": .string(name), "description": .string(description), "parameters": try parameters.value,
+      "rerunsAfterRestart": .bool(rerunsAfterRestart), "runsAlone": .bool(runsAlone), "isDeferred": .bool(isDeferred),
+      "callers": .array(callers.map(\.rawValue).sorted().map(JSONValue.string)),
+      "handler": .string(add(AgentHandler { (arguments: JSONValue, context: ToolContext) -> ToolResult in
         do {
           return try await run(decode(arguments), context)
         } catch {
           return .error(error.localizedDescription)
         }
-      }),
-      "cancel": functions.add(AgentHandler { (arguments: JSONValue, context: ToolContext) -> JSONValue in
+      })),
+      "cancel": .string(add(AgentHandler { (arguments: JSONValue, context: ToolContext) -> JSONValue in
         try await stopped(decode(arguments), context)
         return .null
-      }),
+      })),
     ]
-    definition["outputLimits"] = try outputLimits.map {
-      try JSONSerialization.jsonObject(with: JSONEncoder().encode($0))
-    }
-    definition["resultSchema"] = try resultSchema.map {
-      try JSONSerialization.jsonObject(with: Data($0.json.utf8))
-    }
-    return definition
+    definition["outputLimits"] = try outputLimits.map { try .encoding($0) }
+    definition["resultSchema"] = try resultSchema.map { try $0.value }
+    return .object(definition)
   }
 
   /// The arguments of a call, which already match the schema.
   private func decode(_ arguments: JSONValue) throws -> Arguments {
     try JSONDecoder().decode(Arguments.self, from: JSONEncoder().encode(arguments))
+  }
+}
+
+private extension JSONSchema {
+  var value: JSONValue {
+    get throws { try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)) }
   }
 }

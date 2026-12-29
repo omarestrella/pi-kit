@@ -1,6 +1,5 @@
 import {
   createModels,
-  type Credential,
   type CredentialStore,
   type Model,
   type OAuthCredential,
@@ -123,14 +122,3 @@ export function providerModels(
 
   return models;
 }
-
-/** Whether a prompt can be sent to a provider: it has a credential, or needs none. */
-export const isConnected = (
-  providers: readonly SwiftProvider[],
-  providerId: string,
-  credential: Credential | undefined,
-) =>
-  credential !== undefined ||
-  providers.some(
-    (provider) => provider.id === providerId && !provider.builtIn && !provider.needsCredential,
-  );
