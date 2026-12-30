@@ -66,7 +66,7 @@ function paged<T>(items: T[], limit = defaultLimit, offset = 0) {
   return { slice, note: next === undefined ? "" : `\n(more results: offset ${next})` };
 }
 
-function folder({ env }: Pick<ToolExecutionApi, "env">) {
+export function folder({ env }: Pick<ToolExecutionApi, "env">) {
   if (!(env instanceof FolderExecutionEnv)) {
     throw new Error("The harness has no folder to work in");
   }

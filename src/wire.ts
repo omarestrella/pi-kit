@@ -101,7 +101,7 @@ export type SwiftExtension = {
 };
 
 /** An extension PiKit brings. */
-export type PiKitExtension = { builtIn: "files" | "tool-search" };
+export type PiKitExtension = { builtIn: "files" | "patch" | "tool-search" };
 
 /** A value the app keeps in the harness's database. */
 export type SwiftDocument = {

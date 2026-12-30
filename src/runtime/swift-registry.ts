@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { createToolSearchExtension } from "@earendil-works/pi-durable/tool-search";
 import type { PiKitNative } from "../host/native";
+import { applyPatchTool } from "../tools/apply-patch";
 import { fileTools } from "../tools/file-tools";
 import type { PiKitExtension, SwiftExtension } from "../wire";
 import { SwiftContexts } from "./swift-context";
@@ -13,6 +14,7 @@ import { swiftExtension } from "./swift-extensions";
 
 const builtIn: Record<PiKitExtension["builtIn"], () => Extension> = {
   files: () => defineExtension({ name: "files", tools: fileTools() }),
+  patch: () => defineExtension({ name: "patch", tools: [applyPatchTool()] }),
   "tool-search": createToolSearchExtension,
 };
 

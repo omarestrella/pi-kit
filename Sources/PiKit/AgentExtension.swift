@@ -19,6 +19,11 @@ public struct AgentExtension {
   /// the harness's environment. Its name is `files`.
   public static let fileTools = AgentExtension(builtIn: "files")
 
+  /// `apply_patch`, which changes files with the patches OpenAI's models are
+  /// trained to write. Offer it to them in place of `write`, `edit` and
+  /// `delete`. Its name is `patch`.
+  public static let patchTool = AgentExtension(builtIn: "patch")
+
   /// `tool_search`, with which the model finds deferred tools. Its name is `tool-search`.
   public static let toolSearch = AgentExtension(builtIn: "tool-search")
 

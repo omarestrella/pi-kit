@@ -72,7 +72,7 @@ print(try await submission.wait().text ?? "No answer")
 
 - **`PiRuntime`** is the JavaScriptCore context. One is enough for an app.
 - **`Models`** are what some providers offer. `AgentCredentials` supplies their API keys or sign-ins, and `available()` lists the models that are ready to use, with the reasoning levels they accept. `Models.scripted` replaces them with fixed turns in tests.
-- **`Registry`** has the harness's extensions, which can be installed and uninstalled while it is open. The model has only the tools and the prompt you install. `.fileTools` has the tools that read and edit files, and `.toolSearch` the one that finds deferred tools.
+- **`Registry`** has the harness's extensions, which can be installed and uninstalled while it is open. The model has only the tools and the prompt you install. `.fileTools` has the tools that read and edit files, `.patchTool` the `apply_patch` tool OpenAI's models are trained on, and `.toolSearch` the one that finds deferred tools.
 - **`Harness`** runs conversations and saves each step in `SQLiteStorage`. After it opens, unfinished work waits for `resume()`, or for a call that gives it something to do. Everything can be read meanwhile.
 - **`FolderEnvironment`** is the folder the file tools work in, and nothing outside it. `hiddenNames` keeps files from the model, and `readOnlyFolder` gives it files that are not on disk, such as skills.
 
