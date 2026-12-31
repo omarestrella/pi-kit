@@ -48,12 +48,17 @@ public struct JSONSchema: Sendable {
     ])
   }
 
-  public static func object(_ properties: [Property] = [], description: String? = nil) -> JSONSchema {
+  /// With `additionalProperties`, it can have others than `properties`. Say so for an object
+  /// whose properties aren't known: some services only let a model write the ones that are named.
+  public static func object(
+    _ properties: [Property] = [], additionalProperties: Bool = false, description: String? = nil
+  ) -> JSONSchema {
     let required = properties.filter(\.isRequired).map { quoted($0.name) }
     return JSONSchema([
       ("type", quoted("object")),
       ("required", required.isEmpty ? nil : "[" + required.joined(separator: ",") + "]"),
       ("properties", JSONSchema(properties.map { ($0.name, $0.schema.json) }).json),
+      ("additionalProperties", additionalProperties ? "true" : nil),
       ("description", description.map(quoted)),
     ])
   }

@@ -361,6 +361,15 @@ struct JSONSchemaTests {
     ])
     #expect(schema.json == #"{"type":"object","required":["url"],"properties":{"url":{"type":"string","maxLength":9,"description":"An \"http\" URL"},"mode":{"anyOf":[{"type":"string","const":"b"},{"type":"string","const":"a"}]},"areas":{"type":"array","items":{"type":"boolean"},"minItems":1}}}"#)
   }
+
+  @Test("says when an object can have other properties")
+  func additionalProperties() {
+    #expect(JSONSchema.object().json == #"{"type":"object","properties":{}}"#)
+    #expect(
+      JSONSchema.object(additionalProperties: true).json
+        == #"{"type":"object","properties":{},"additionalProperties":true}"#
+    )
+  }
 }
 
 @Suite("FolderFiles")
