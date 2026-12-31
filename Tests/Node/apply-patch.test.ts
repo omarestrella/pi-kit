@@ -68,6 +68,7 @@ describe("apply_patch", () => {
       "moved.ts",
       "new",
     ]);
+
     expect(summary).toBe(
       "Changed files:\nA src/new/file.ts\nM src/app.ts\nR /workspace/src/old.ts -> src/moved.ts\nD src/unused.ts",
     );
